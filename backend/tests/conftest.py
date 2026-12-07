@@ -153,7 +153,7 @@ class WorkerRunner(Protocol):
         *,
         embedder: Embedder | None = None,
         youtube: YouTubeResolver | None = None,
-        settings: Settings | None = None,
+        settings: Settings = ...,
     ) -> Awaitable[None]: ...
 
 

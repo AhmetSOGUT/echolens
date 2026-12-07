@@ -14,7 +14,7 @@ SAMPLE_RATE = 16_000
 
 
 def _tone(path: Path, seconds: int) -> Path:
-    """A mono 16-bit WAV of a 440 Hz tone (about 32 KB per second)."""
+    """A mono 16-bit WAV of a 440 Hz tone."""
     with wave.open(str(path), "wb") as out:
         out.setnchannels(1)
         out.setsampwidth(2)
@@ -29,17 +29,16 @@ def _tone(path: Path, seconds: int) -> Path:
 
 
 class FakeGroq:
-    """Answers every transcription request with one segment naming the request's number."""
+    """Answers every transcription request with the same one-segment transcript."""
 
     def __init__(self) -> None:
         self.uploads: list[int] = []  # request body sizes
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.uploads.append(len(request.content))
-        number = len(self.uploads)
         body = {
             "language": "english",
-            "segments": [{"start": 1.0, "end": 4.0, "text": f" part {number} "}],
+            "segments": [{"start": 1.0, "end": 4.0, "text": " part 1 "}],
         }
         return httpx.Response(200, content=json.dumps(body))
 

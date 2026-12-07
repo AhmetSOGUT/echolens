@@ -45,6 +45,11 @@ class Transcriber(Protocol):
     async def transcribe(self, media_path: Path) -> Transcript: ...
 
 
+def parts_dir_for(media_path: Path) -> Path:
+    """Where `transcribe_recording` writes a recording's parts while it runs."""
+    return media_path.with_name(f"{media_path.name}.parts")
+
+
 async def transcribe_recording(transcriber: Transcriber, media_path: Path) -> Transcript:
     """Transcribe a recording of any length.
 
@@ -59,7 +64,7 @@ async def transcribe_recording(transcriber: Transcriber, media_path: Path) -> Tr
     # Opus is close to constant bit rate; keep a fifth of the limit spare for container
     # overhead and bit rate swings.
     part_seconds = min(MAX_PART_SECONDS, 0.8 * limit / OPUS_BYTES_PER_SECOND)
-    parts_dir = media_path.with_name(f"{media_path.name}.parts")
+    parts_dir = parts_dir_for(media_path)
     await anyio.Path(parts_dir).mkdir(exist_ok=True)
     try:
         try:

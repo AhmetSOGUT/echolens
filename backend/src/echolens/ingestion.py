@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import shutil
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -9,6 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 import anyio
+import anyio.to_thread
 import asyncpg
 
 from echolens.chunk_index import ChunkIndex
@@ -19,6 +21,7 @@ from echolens.transcription import (
     Transcriber,
     TranscriptionError,
     TranscriptSegment,
+    parts_dir_for,
     transcribe_recording,
 )
 from echolens.youtube import VideoUnavailable, YouTubeResolver, parse_video_id
@@ -192,6 +195,9 @@ async def fail_job(pool: asyncpg.Pool, job_id: uuid.UUID, error: str) -> None:
     )
     if row and row["media_path"]:
         await anyio.Path(row["media_path"]).unlink(missing_ok=True)
+        # Parts a worker killed mid-split left behind (see `transcribe_recording`).
+        parts_dir = parts_dir_for(Path(row["media_path"]))
+        await anyio.to_thread.run_sync(lambda: shutil.rmtree(parts_dir, ignore_errors=True))
 
 
 async def fail_interrupted_jobs(pool: asyncpg.Pool) -> int:
@@ -247,6 +253,10 @@ async def run_ingestion(
             media_path = Path(row["media_path"])
 
         transcript = await transcribe_recording(transcriber, media_path)
+        if kept_audio_dir is not None:
+            # Move it before the job forgets its path, so a failed move still lets
+            # `fail_job` delete the upload.
+            await _keep_audio(media_path, source_id, kept_audio_dir)
         async with pool.acquire() as conn, conn.transaction():
             await conn.execute("DELETE FROM transcript_segments WHERE source_id = $1", source_id)
             await conn.executemany(
@@ -265,7 +275,7 @@ async def run_ingestion(
                 "updated_at = now() WHERE id = $1",
                 job_id,
             )
-        await _keep_or_delete(media_path, source_id, kept_audio_dir)
+        await anyio.Path(media_path).unlink(missing_ok=True)  # gone if it was kept
 
         stage = "indexing"
         chunks = chunk_transcript(transcript.segments)
@@ -287,16 +297,12 @@ async def run_ingestion(
         await fail_job(pool, job_id, f"{_STAGE_NAMES[stage]} failed unexpectedly.")
 
 
-async def _keep_or_delete(
-    media_path: Path, source_id: uuid.UUID, kept_audio_dir: Path | None
-) -> None:
-    if kept_audio_dir is None:
-        await anyio.Path(media_path).unlink(missing_ok=True)
-        return
+async def _keep_audio(media_path: Path, source_id: uuid.UUID, kept_audio_dir: Path) -> None:
+    """Move a Source's original media file into `kept_audio_dir`, named by Source id."""
     await anyio.Path(kept_audio_dir).mkdir(parents=True, exist_ok=True)
     kept = kept_audio_dir / f"{source_id}{media_path.suffix}"
-    # `media_dir` and `kept_audio_dir` share the data directory, so this is a rename.
-    await anyio.Path(media_path).replace(kept)
+    # A rename when both share the data volume; a copy when they are separate mounts.
+    await anyio.to_thread.run_sync(shutil.move, media_path, kept)
 
 
 async def _download(

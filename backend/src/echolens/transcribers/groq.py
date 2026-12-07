@@ -59,22 +59,21 @@ class GroqWhisperTranscriber:
         self.max_file_bytes: int | None = MAX_FILE_BYTES
 
     async def transcribe(self, media_path: Path) -> Transcript:
-        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
-            return await self._transcribe_file(client, media_path)
-
-    async def _transcribe_file(self, client: httpx.AsyncClient, media_path: Path) -> Transcript:
         audio = await anyio.Path(media_path).read_bytes()
         try:
-            response = await client.post(
-                API_URL,
-                headers={"Authorization": f"Bearer {self._api_key}"},
-                data={
-                    "model": self._model,
-                    "response_format": "verbose_json",
-                    "timestamp_granularities[]": "segment",
-                },
-                files={"file": (media_path.name, audio)},
-            )
+            async with httpx.AsyncClient(
+                timeout=self._timeout, transport=self._transport
+            ) as client:
+                response = await client.post(
+                    API_URL,
+                    headers={"Authorization": f"Bearer {self._api_key}"},
+                    data={
+                        "model": self._model,
+                        "response_format": "verbose_json",
+                        "timestamp_granularities[]": "segment",
+                    },
+                    files={"file": (media_path.name, audio)},
+                )
         except httpx.HTTPError as exc:
             raise TranscriptionError(f"Could not reach Groq: {type(exc).__name__}.") from exc
 

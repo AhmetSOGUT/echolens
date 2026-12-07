@@ -3,9 +3,11 @@ and the keep-audio setting."""
 
 import io
 import itertools
+import uuid
 import wave
 from pathlib import Path
 
+import asyncpg
 import av
 import httpx
 import pytest
@@ -127,4 +129,29 @@ async def test_audio_is_not_kept_by_default(
     await run_worker(FakeTranscriber())
 
     assert not settings.kept_audio_dir.exists()
+    assert not any(settings.uploads_dir.iterdir())
+
+
+async def test_parts_left_by_a_worker_killed_mid_split_are_deleted(
+    client: httpx.AsyncClient, settings: Settings, run_worker: WorkerRunner
+) -> None:
+    started = await _upload(client, "long-episode.wav", _silent_wav(seconds=2))
+    # Arrange: the previous worker died while splitting the upload into parts.
+    (upload,) = settings.uploads_dir.iterdir()
+    parts_dir = upload.with_name(f"{upload.name}.parts")
+    parts_dir.mkdir()
+    (parts_dir / "long-episode.part000.ogg").write_bytes(b"OggS")
+    conn = await asyncpg.connect(settings.database_url)
+    try:
+        await conn.execute(
+            "UPDATE ingestion_jobs SET status = 'transcribing' WHERE id = $1",
+            uuid.UUID(started["job_id"]),
+        )
+    finally:
+        await conn.close()
+
+    await run_worker(FakeTranscriber())
+
+    job = (await client.get(f"/jobs/{started['job_id']}")).json()
+    assert job["status"] == "failed"
     assert not any(settings.uploads_dir.iterdir())

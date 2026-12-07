@@ -23,7 +23,8 @@ class Settings(BaseSettings):
     max_upload_bytes: int = 2 * 1024**3
     max_video_seconds: float = 4 * 60 * 60  # longer YouTube videos are rejected
     # Keep each Source's audio after transcription (in `kept_audio_dir`), e.g. to
-    # re-transcribe it later with a better model. Off: audio is deleted once transcribed.
+    # re-transcribe it later with a better model. The original file is kept as it is (an
+    # upload may be a video). Off: it is deleted once transcribed.
     keep_audio: bool = False
 
     # Transcription
