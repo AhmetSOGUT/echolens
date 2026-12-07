@@ -163,14 +163,14 @@ async def test_unknown_sources_and_jobs_are_not_found(client: httpx.AsyncClient)
     assert (await client.get(f"/jobs/{missing}")).status_code == 404
 
 
-async def test_audio_is_deleted_when_transcription_fails(
+async def test_audio_is_kept_for_a_retry_when_transcription_fails(
     client: httpx.AsyncClient, settings: Settings, run_worker: WorkerRunner
 ) -> None:
     await client.post("/sources", files={"file": ("broken.mp3", b"x", "audio/mpeg")})
 
     await run_worker(FakeTranscriber(error=TranscriptionError("Undecodable.")))
 
-    assert not any(settings.uploads_dir.iterdir())
+    assert [p.read_bytes() for p in settings.uploads_dir.iterdir()] == [b"x"]
 
 
 async def test_cancelled_transcription_ends_as_failed(
@@ -222,7 +222,7 @@ async def test_upload_fails_cleanly_when_the_queue_is_unreachable(
     assert [(s["status"], s["error"]) for s in sources] == [
         ("failed", "Could not queue the recording for transcription. Please try again.")
     ]
-    assert not any(settings.uploads_dir.iterdir())
+    assert len(list(settings.uploads_dir.iterdir())) == 1, "kept for a retry"
 
 
 async def test_oversized_uploads_are_rejected(

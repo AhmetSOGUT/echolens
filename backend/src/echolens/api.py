@@ -21,13 +21,23 @@ from echolens.queue import IngestionQueue
 from echolens.readiness import check_dependencies
 from echolens.sources import SourceKind, SourceRejected, VideoMetadata
 from echolens.uploads import EmptyUpload, FileUploadAdapter, NotMedia, UploadTooLarge
-from echolens.youtube import NotAYouTubeVideo, parse_video_id, watch_url
+from echolens.youtube import (
+    NotAYouTubePlaylist,
+    NotAYouTubeVideo,
+    PlaylistUnavailable,
+    YouTubeResolver,
+    YtDlpResolver,
+    parse_playlist_id,
+    parse_video_id,
+)
 
 _REJECTION_STATUS: dict[type[SourceRejected], int] = {
     NotMedia: status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
     UploadTooLarge: status.HTTP_413_CONTENT_TOO_LARGE,
     EmptyUpload: status.HTTP_422_UNPROCESSABLE_CONTENT,
     NotAYouTubeVideo: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    NotAYouTubePlaylist: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    PlaylistUnavailable: status.HTTP_422_UNPROCESSABLE_CONTENT,
 }
 
 
@@ -96,6 +106,16 @@ class IngestionStarted(BaseModel):
     source: SourceOut
     job: JobOut
 
+    @classmethod
+    def of(cls, source: Source, job: IngestionJob) -> "IngestionStarted":
+        return cls(source=SourceOut.of(source), job=JobOut.of(job))
+
+
+class PlaylistAdded(BaseModel):
+    title: str
+    added: list[IngestionStarted]  # new Sources, queued
+    existing: list[IngestionStarted]  # videos already in the archive
+
 
 class SegmentOut(BaseModel):
     start_seconds: float
@@ -155,11 +175,13 @@ def create_app(
     *,
     embedder: Embedder | None = None,
     generator: AnswerGenerator | None = None,
+    youtube: YouTubeResolver | None = None,
 ) -> FastAPI:
     """The EchoLens API. Providers default to the configured ones; tests pass fakes."""
     settings = settings or Settings()
     embedder = embedder or build_embedder(settings)
     generator = generator or build_generator(settings)
+    youtube = youtube or YtDlpResolver(max_duration_seconds=settings.max_video_seconds)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -196,7 +218,7 @@ def create_app(
         return {"status": "ready" if is_ready else "not_ready", "checks": checks}
 
     async def queue(request: Request, source: Source, job: IngestionJob) -> IngestionStarted:
-        """Queue a new Source's ingestion job."""
+        """Queue a Source's ingestion job; if that fails, the job fails (and can be retried)."""
         try:
             await _queue(request).enqueue(job.id)
         except Exception as exc:
@@ -204,7 +226,7 @@ def create_app(
             raise HTTPException(
                 status.HTTP_503_SERVICE_UNAVAILABLE, ingestion.QUEUE_FAILED
             ) from exc
-        return IngestionStarted(source=SourceOut.of(source), job=JobOut.of(job))
+        return IngestionStarted.of(source, job)
 
     def rejected(exc: SourceRejected) -> HTTPException:
         return HTTPException(_REJECTION_STATUS[type(exc)], str(exc))
@@ -231,17 +253,59 @@ def create_app(
             raise
         return await queue(request, source, job)
 
-    @app.post("/sources/youtube", status_code=status.HTTP_202_ACCEPTED)
-    async def add_youtube_video(request: Request, body: YouTubeIn) -> IngestionStarted:
+    @app.post(
+        "/sources/youtube",
+        status_code=status.HTTP_202_ACCEPTED,
+        responses={status.HTTP_200_OK: {"description": "The video is already in the archive."}},
+    )
+    async def add_youtube_video(
+        request: Request, response: Response, body: YouTubeIn
+    ) -> IngestionStarted:
         """Add a YouTube video by URL. The worker downloads only its audio, transcribes it and
-        deletes it; until then the Source is titled with its URL."""
+        deletes it; until then the Source is titled with its URL.
+
+        A video already in the archive is not added again: its Source and latest job are
+        returned with 200 instead."""
         video_id = parse_video_id(body.url)
         if video_id is None:
             raise rejected(NotAYouTubeVideo())
-        url = watch_url(video_id)
-        source, job = await ingestion.create_source(
-            _pool(request), source_id=uuid.uuid4(), kind="youtube", title=url, source_url=url
-        )
+        source, job, created = await ingestion.add_youtube_source(_pool(request), video_id)
+        if not created:
+            response.status_code = status.HTTP_200_OK
+            return IngestionStarted.of(source, job)
+        return await queue(request, source, job)
+
+    @app.post("/sources/youtube/playlist", status_code=status.HTTP_202_ACCEPTED)
+    async def add_youtube_playlist(request: Request, body: YouTubeIn) -> PlaylistAdded:
+        """Add every video of a YouTube playlist, each as its own Source. Videos already in
+        the archive are not added again; they are listed under `existing`."""
+        playlist_id = parse_playlist_id(body.url)
+        if playlist_id is None:
+            raise rejected(NotAYouTubePlaylist())
+        try:
+            playlist = await youtube.list_playlist(playlist_id)
+        except SourceRejected as exc:
+            raise rejected(exc) from exc
+        added: list[IngestionStarted] = []
+        existing: list[IngestionStarted] = []
+        for video_id in dict.fromkeys(playlist.video_ids):  # each video once, in order
+            source, job, created = await ingestion.add_youtube_source(_pool(request), video_id)
+            if created:
+                added.append(await queue(request, source, job))
+            else:
+                existing.append(IngestionStarted.of(source, job))
+        return PlaylistAdded(title=playlist.title, added=added, existing=existing)
+
+    @app.post("/sources/{source_id}/retry", status_code=status.HTTP_202_ACCEPTED)
+    async def retry_source(request: Request, source_id: uuid.UUID) -> IngestionStarted:
+        """Queue a failed Source's ingestion again, from where its media is: the stored upload
+        or audio, or the video's URL."""
+        try:
+            source, job = await ingestion.retry_source(_pool(request), source_id)
+        except LookupError as exc:
+            raise _not_found("Source") from exc
+        except ingestion.NotRetryable as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
         return await queue(request, source, job)
 
     @app.get("/sources")

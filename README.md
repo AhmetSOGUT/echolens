@@ -16,7 +16,9 @@ cd echolens
 docker compose up --build
 ```
 
-Then open <http://localhost:3000>, paste a YouTube video URL or upload an audio or video file, and watch it move through `queued → transcribing → indexing → ready` (a YouTube video is `downloading` first). Open it to read the timestamped transcript, or ask the archive a question: clicking a Citation's Timestamp starts the embedded YouTube player at that second.
+Then open <http://localhost:3000>, paste a YouTube video or playlist URL or upload an audio or video file, and watch it move through `queued → transcribing → indexing → ready` (a YouTube video is `downloading` first). Open it to read the timestamped transcript, or ask the archive a question: clicking a Citation's Timestamp starts the embedded YouTube player at that second.
+
+A playlist adds each of its videos as its own Source. A video already in the archive is never added twice: adding it again returns the existing Source. If an ingestion fails (a rate limit, a network error), its media is kept and the Source can be retried from the library, or with `POST /sources/{id}/retry`.
 
 For YouTube videos, the background worker downloads only the audio (with [yt-dlp](https://github.com/yt-dlp/yt-dlp)), deletes it once transcribed, and stores the video's metadata: title, channel, description, publish date, duration and license. Playback uses YouTube's embedded player; EchoLens never hosts video.
 

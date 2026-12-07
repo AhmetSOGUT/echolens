@@ -180,3 +180,32 @@ async def test_citations_from_a_youtube_source_carry_its_channel_and_video(
     assert citation["channel"] == "The Search Show"
     assert citation["video_id"] == "dQw4w9WgXcQ"
     assert citation["start_seconds"] == 120.0
+
+
+async def test_re_adding_a_video_returns_the_existing_source_instead_of_a_duplicate(
+    client: httpx.AsyncClient,
+) -> None:
+    first = await client.post("/sources/youtube", json={"url": VIDEO_URL})
+
+    again = await client.post("/sources/youtube", json={"url": "https://youtu.be/dQw4w9WgXcQ"})
+
+    assert first.status_code == 202
+    assert again.status_code == 200
+    assert again.json()["source"]["id"] == first.json()["source"]["id"]
+    assert again.json()["job"]["id"] == first.json()["job"]["id"]
+    assert [s["id"] for s in (await client.get("/sources")).json()] == [
+        first.json()["source"]["id"]
+    ]
+
+
+async def test_a_video_is_recognised_as_a_duplicate_after_it_has_been_ingested(
+    client: httpx.AsyncClient, run_worker: WorkerRunner
+) -> None:
+    source_id = (await _add(client))["id"]
+    await run_worker(FakeTranscriber())
+
+    again = await client.post("/sources/youtube", json={"url": VIDEO_URL})
+
+    assert again.status_code == 200
+    assert again.json()["source"]["id"] == source_id
+    assert again.json()["source"]["status"] == "ready"
