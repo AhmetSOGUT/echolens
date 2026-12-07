@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import anyio
 import asyncpg
 from fastapi import FastAPI
 from qdrant_client import AsyncQdrantClient
@@ -21,6 +22,7 @@ from qdrant_client import AsyncQdrantClient
 from echolens import db
 from echolens.api import create_app
 from echolens.config import Settings
+from echolens.transcription import Transcript, TranscriptSegment
 from echolens.worker import build_worker
 from echolens.youtube import DownloadedAudio, Playlist, VideoCheck, VideoUnavailable
 from tests.fakes import (
@@ -36,6 +38,15 @@ PLAYLIST_ID = "PLe2eSearchTalks"
 FLAKY_VIDEO_ID = "e2eFlaky002"
 PLAYLIST = Playlist(title="Search talks", video_ids=["e2eSteady01", FLAKY_VIDEO_ID])
 TITLES = {"e2eSteady01": "Steady talk", FLAKY_VIDEO_ID: "Flaky talk"}
+# The playlist's talks are about something else, so they never tie with the search talk
+# in another test's answer.
+GARDENING_TALK = Transcript(
+    language="en",
+    segments=[
+        TranscriptSegment(0.0, 15.0, "Tomatoes need plenty of sun."),
+        TranscriptSegment(15.0, 30.0, "Water them early in the morning."),
+    ],
+)
 
 E2E_DATABASE = "echolens_e2e"
 E2E_REDIS_DB = 14
@@ -55,7 +66,24 @@ class E2EYouTubeResolver(FakeYouTubeResolver):
         if video_id == FLAKY_VIDEO_ID and not self.flaky_failed:
             self.flaky_failed = True
             raise VideoUnavailable("The download timed out.")
-        return await super().download_audio(video_id, destination, check=check)
+        audio = await super().download_audio(video_id, destination, check=check)
+        # The audio names its video, so the transcriber knows which talk it is.
+        audio.path.write_text(video_id)
+        return audio
+
+
+class E2ETranscriber(FakeTranscriber):
+    """The fake Whisper: the playlist's talks are about gardening, any other video is the
+    search talk."""
+
+    def __init__(self) -> None:
+        super().__init__(transcript=SEARCH_TALK)
+
+    async def transcribe(self, media_path: Path) -> Transcript:
+        transcript = await super().transcribe(media_path)
+        if (await anyio.Path(media_path).read_text()) in PLAYLIST.video_ids:
+            return GARDENING_TALK
+        return transcript
 
 
 def _e2e_settings() -> Settings:
@@ -102,7 +130,7 @@ async def _run_worker(settings: Settings) -> None:
     pool = await db.create_pool(settings.database_url)
     context = {
         "pool": pool,
-        "transcriber": FakeTranscriber(transcript=SEARCH_TALK),
+        "transcriber": E2ETranscriber(),
         "embedder": FakeEmbedder(),
         "youtube": E2EYouTubeResolver(),
     }
