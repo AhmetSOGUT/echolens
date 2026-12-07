@@ -1,0 +1,62 @@
+"""Background ingestion worker. Run with `python -m echolens.worker`."""
+
+import logging
+import uuid
+from typing import Any
+
+from arq.worker import Worker, func
+
+from echolens import db, ingestion
+from echolens.config import Settings
+from echolens.queue import INGEST_TASK, redis_settings
+from echolens.transcribers import build_transcriber
+
+# Transcribing a multi-hour recording on CPU can take a long time.
+JOB_TIMEOUT_SECONDS = 6 * 60 * 60
+
+
+async def ingest(ctx: dict[str, Any], job_id: str) -> None:
+    await ingestion.run_ingestion(ctx["pool"], uuid.UUID(job_id), ctx["transcriber"])
+
+
+def build_worker(
+    settings: Settings, *, context: dict[str, Any] | None = None, burst: bool = False
+) -> Worker:
+    """An arq worker for the ingestion queue.
+
+    Without `context` (a pool and a transcriber), it opens its own database pool and
+    builds the configured transcriber.
+    """
+    owns_resources = context is None
+
+    # arq requires these hooks' parameter to be named `ctx`.
+    async def on_startup(ctx: dict[Any, Any]) -> None:
+        if owns_resources:
+            ctx["pool"] = await db.create_pool(settings.database_url)
+            ctx["transcriber"] = build_transcriber(settings)
+
+    async def on_shutdown(ctx: dict[Any, Any]) -> None:
+        if owns_resources:
+            await ctx["pool"].close()
+
+    return Worker(
+        functions=[func(ingest, name=INGEST_TASK, max_tries=1)],
+        queue_name=settings.queue_name,
+        redis_settings=redis_settings(settings),
+        ctx=dict(context) if context else None,
+        on_startup=on_startup,
+        on_shutdown=on_shutdown,
+        burst=burst,
+        job_timeout=JOB_TIMEOUT_SECONDS,
+        handle_signals=not burst,
+    )
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    # arq binds the worker to the event loop at construction, so let it run its own loop.
+    build_worker(Settings()).run()
+
+
+if __name__ == "__main__":
+    main()

@@ -34,13 +34,19 @@ services:
       timeout: 3s
       retries: 10
 
-  api:
+  api: &backend
     build: ./backend
+    env_file:
+      # Optional overrides such as ECHOLENS_TRANSCRIBER=groq and ECHOLENS_GROQ_API_KEY.
+      - path: .env
+        required: false
     environment:
       ECHOLENS_DATABASE_URL: postgresql://echolens:echolens@postgres:5432/echolens
       ECHOLENS_QDRANT_URL: http://qdrant:6333
       ECHOLENS_REDIS_URL: redis://redis:6379/0
-      ECHOLENS_CORS_ORIGINS: '["http://localhost:3000"]'
+    volumes:
+      - media-data:/data
+      - model-cache:/models
     ports:
       - "8000:8000"
     depends_on:
@@ -50,6 +56,11 @@ services:
         condition: service_healthy
       qdrant:
         condition: service_started
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "echolens.worker"]
+    ports: []
 
   web:
     build:
@@ -64,3 +75,5 @@ services:
 volumes:
   postgres-data:
   qdrant-data:
+  media-data:
+  model-cache:
