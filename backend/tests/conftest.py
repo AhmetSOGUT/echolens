@@ -15,10 +15,11 @@ from echolens.config import Settings
 from echolens.embedding import Embedder
 from echolens.generation import AnswerGenerator
 from echolens.readiness import check_dependencies
+from echolens.speakers import SpeakerExtractor
 from echolens.transcription import Transcriber
 from echolens.worker import build_worker
 from echolens.youtube import YouTubeResolver
-from tests.fakes import FakeEmbedder, FakeGenerator, FakeYouTubeResolver
+from tests.fakes import FakeEmbedder, FakeGenerator, FakeSpeakerExtractor, FakeYouTubeResolver
 
 
 class ClientFactory(Protocol):
@@ -156,6 +157,7 @@ class WorkerRunner(Protocol):
         *,
         embedder: Embedder | None = None,
         youtube: YouTubeResolver | None = None,
+        speakers: SpeakerExtractor | None = None,
         settings: Settings = ...,
     ) -> Awaitable[None]: ...
 
@@ -170,6 +172,7 @@ def run_worker(settings: Settings) -> WorkerRunner:
         *,
         embedder: Embedder | None = None,
         youtube: YouTubeResolver | None = None,
+        speakers: SpeakerExtractor | None = None,
         settings: Settings = settings,
     ) -> None:
         pool = await db.create_pool(settings.database_url)
@@ -180,6 +183,7 @@ def run_worker(settings: Settings) -> WorkerRunner:
                 "transcriber": transcriber,
                 "embedder": embedder or FakeEmbedder(),
                 "youtube": youtube or FakeYouTubeResolver(),
+                "speakers": speakers or FakeSpeakerExtractor(),
             },
             burst=True,
         )

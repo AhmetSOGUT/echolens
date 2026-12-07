@@ -63,6 +63,9 @@ class SourceOut(BaseModel):
     error: str | None
     created_at: datetime
     video: VideoOut | None
+    # Who appears in it, extracted from its metadata; empty when unknown.
+    hosts: list[str]
+    guests: list[str]
 
     @classmethod
     def of(cls, source: Source) -> "SourceOut":
@@ -75,6 +78,8 @@ class SourceOut(BaseModel):
             error=source.error,
             created_at=source.created_at,
             video=_video_out(source.video),
+            hosts=source.speakers.hosts,
+            guests=source.speakers.guests,
         )
 
 

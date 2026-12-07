@@ -27,6 +27,9 @@ export type Source = {
   error: string | null;
   created_at: string;
   video: Video | null;
+  /** Who appears in it, as its title and description name them; empty when unknown. */
+  hosts: string[];
+  guests: string[];
 };
 
 export type Job = {

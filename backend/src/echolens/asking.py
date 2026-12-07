@@ -67,7 +67,15 @@ async def ask(
     generated = await generator.answer(
         question,
         [
-            CitableChunk(number, source.title, hit.start_seconds, hit.end_seconds, hit.text)
+            CitableChunk(
+                number,
+                source.title,
+                hit.start_seconds,
+                hit.end_seconds,
+                hit.text,
+                hosts=tuple(source.speakers.hosts),
+                guests=tuple(source.speakers.guests),
+            )
             for number, (hit, source) in retrieved.items()
         ],
     )

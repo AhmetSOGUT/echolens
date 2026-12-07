@@ -29,6 +29,7 @@ from tests.fakes import (
     SEARCH_TALK,
     FakeEmbedder,
     FakeGenerator,
+    FakeSpeakerExtractor,
     FakeTranscriber,
     FakeYouTubeResolver,
 )
@@ -133,6 +134,7 @@ async def _run_worker(settings: Settings) -> None:
         "transcriber": E2ETranscriber(),
         "embedder": FakeEmbedder(),
         "youtube": E2EYouTubeResolver(),
+        "speakers": FakeSpeakerExtractor(),
     }
     try:
         while True:

@@ -10,6 +10,7 @@ from echolens import db, ingestion
 from echolens.chunk_index import ChunkIndex
 from echolens.config import Settings
 from echolens.embedders import build_embedder
+from echolens.generators import build_speaker_extractor
 from echolens.queue import INGEST_TASK, redis_settings
 from echolens.transcribers import build_transcriber
 from echolens.youtube import YtDlpResolver
@@ -28,6 +29,7 @@ async def ingest(ctx: dict[str, Any], job_id: str) -> None:
         embedder=ctx["embedder"],
         index=ctx["index"],
         youtube=ctx["youtube"],
+        speakers=ctx["speakers"],
         media_dir=ctx["media_dir"],
         kept_audio_dir=ctx["kept_audio_dir"],
         license_policy=ctx["license_policy"],
@@ -39,9 +41,10 @@ def build_worker(
 ) -> Worker:
     """An arq worker for the ingestion queue.
 
-    Without `context` (a pool, a transcriber, an embedder and a YouTube resolver), it opens
-    its own database pool and builds the configured providers. The chunk index, the media
-    directory, the keep-audio setting and the license policy always come from `settings`.
+    Without `context` (a pool, a transcriber, an embedder, a YouTube resolver and a speaker
+    extractor), it opens its own database pool and builds the configured providers. The
+    chunk index, the media directory, the keep-audio setting and the license policy always
+    come from `settings`.
     """
     owns_resources = context is None
 
@@ -52,6 +55,7 @@ def build_worker(
             ctx["transcriber"] = build_transcriber(settings)
             ctx["embedder"] = build_embedder(settings)
             ctx["youtube"] = YtDlpResolver(max_duration_seconds=settings.max_video_seconds)
+            ctx["speakers"] = build_speaker_extractor(settings)
         ctx["media_dir"] = settings.uploads_dir
         ctx["license_policy"] = settings.license_policy
         ctx["kept_audio_dir"] = settings.kept_audio_dir if settings.keep_audio else None

@@ -19,6 +19,7 @@ from echolens.chunking import chunk_transcript
 from echolens.embedding import Embedder, EmbeddingError
 from echolens.licensing import LicensePolicy, LicenseRejected, check_license
 from echolens.sources import SourceKind, VideoMetadata
+from echolens.speakers import SpeakerExtractor, Speakers
 from echolens.transcription import (
     Transcriber,
     TranscriptionError,
@@ -26,7 +27,13 @@ from echolens.transcription import (
     parts_dir_for,
     transcribe_recording,
 )
-from echolens.youtube import VideoUnavailable, YouTubeResolver, parse_video_id, watch_url
+from echolens.youtube import (
+    DownloadedAudio,
+    VideoUnavailable,
+    YouTubeResolver,
+    parse_video_id,
+    watch_url,
+)
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +59,7 @@ class Source:
     error: str | None
     created_at: datetime
     video: VideoMetadata | None
+    speakers: Speakers  # as extracted from the video's metadata; empty when unknown
 
 
 @dataclass(frozen=True)
@@ -62,6 +70,7 @@ class CitedSource:
     kind: SourceKind
     channel: str | None
     video_id: str | None
+    speakers: Speakers
 
 
 @dataclass(frozen=True)
@@ -78,7 +87,7 @@ class IngestionJob:
 _SOURCE_SELECT = """
 SELECT s.id, s.kind, s.title, s.language, s.created_at, j.status, j.error,
        s.video_id, s.url, s.channel, s.description, s.published_on, s.duration_seconds,
-       s.license
+       s.license, s.hosts, s.guests
 FROM sources s
 JOIN LATERAL (
     SELECT status, error FROM ingestion_jobs
@@ -112,6 +121,7 @@ def _source(row: asyncpg.Record) -> Source:
         error=row["error"],
         created_at=row["created_at"],
         video=video,
+        speakers=Speakers(hosts=list(row["hosts"]), guests=list(row["guests"])),
     )
 
 
@@ -199,12 +209,17 @@ async def get_cited_sources(
     pool: asyncpg.Pool, source_ids: set[uuid.UUID]
 ) -> dict[uuid.UUID, CitedSource]:
     rows = await pool.fetch(
-        "SELECT id, title, kind, channel, video_id FROM sources WHERE id = ANY($1::uuid[])",
+        "SELECT id, title, kind, channel, video_id, hosts, guests FROM sources "
+        "WHERE id = ANY($1::uuid[])",
         list(source_ids),
     )
     return {
         row["id"]: CitedSource(
-            title=row["title"], kind=row["kind"], channel=row["channel"], video_id=row["video_id"]
+            title=row["title"],
+            kind=row["kind"],
+            channel=row["channel"],
+            video_id=row["video_id"],
+            speakers=Speakers(hosts=list(row["hosts"]), guests=list(row["guests"])),
         )
         for row in rows
     }
@@ -289,6 +304,7 @@ async def run_ingestion(
     embedder: Embedder,
     index: ChunkIndex,
     youtube: YouTubeResolver,
+    speakers: SpeakerExtractor,
     media_dir: Path,
     kept_audio_dir: Path | None = None,
     license_policy: LicensePolicy = "warn",
@@ -299,7 +315,8 @@ async def run_ingestion(
     The job always ends `ready` or `failed`. Once transcribed, its media file is deleted,
     or moved into `kept_audio_dir` (named by the Source's id) when that is given. A failed
     job keeps its media for a retry. A video the license policy refuses fails before its
-    audio is downloaded.
+    audio is downloaded. A downloaded video's host and guest names are extracted from its
+    metadata; ingestion goes on without them when that fails.
     """
     # Claim the job: only a queued job moves on, so a duplicate run is a no-op.
     row = await pool.fetchrow(
@@ -323,7 +340,7 @@ async def run_ingestion(
             segments = await get_segments(pool, source_id)
         else:
             if row["media_path"] is None:
-                media_path = await _download(
+                audio = await _download(
                     pool,
                     job_id,
                     source_id,
@@ -332,7 +349,9 @@ async def run_ingestion(
                     media_dir=media_dir,
                     license_policy=license_policy,
                 )
+                media_path = audio.path
                 stage = "transcribing"
+                await _name_speakers(pool, source_id, audio.metadata, speakers)
             else:
                 media_path = Path(row["media_path"])
 
@@ -401,9 +420,9 @@ async def _download(
     youtube: YouTubeResolver,
     media_dir: Path,
     license_policy: LicensePolicy,
-) -> Path:
+) -> DownloadedAudio:
     """Download a YouTube Source's audio, record its video metadata and hand the job on to
-    transcription. Returns the audio's path.
+    transcription.
 
     Raises LicenseRejected, with the video's metadata recorded, when the license policy
     refuses the video."""
@@ -433,7 +452,25 @@ async def _download(
     except BaseException:
         await anyio.Path(audio.path).unlink(missing_ok=True)
         raise
-    return audio.path
+    return audio
+
+
+async def _name_speakers(
+    pool: asyncpg.Pool, source_id: uuid.UUID, video: VideoMetadata, extractor: SpeakerExtractor
+) -> None:
+    """Store the host and guest names the video's title and description mention. A failure
+    leaves the Source without names; it never fails the ingestion."""
+    try:
+        speakers = await extractor.extract(video.title, video.description)
+    except Exception:
+        log.warning("could not extract speaker names for Source %s", source_id, exc_info=True)
+        return
+    await pool.execute(
+        "UPDATE sources SET hosts = $2, guests = $3 WHERE id = $1",
+        source_id,
+        speakers.hosts,
+        speakers.guests,
+    )
 
 
 async def _record_video(

@@ -85,6 +85,16 @@ export function Library() {
                     </a>
                   </p>
                 )}
+                {(source.hosts.length > 0 || source.guests.length > 0) && (
+                  <p className="mt-0.5 text-sm text-zinc-500">
+                    {[
+                      source.hosts.length > 0 && `Host: ${source.hosts.join(", ")}`,
+                      source.guests.length > 0 && `Guests: ${source.guests.join(", ")}`,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                )}
                 {source.video?.license_warning && source.status !== "failed" && (
                   <p className="mt-1 text-sm text-amber-700 dark:text-amber-500" role="note">
                     {source.video.license_warning}
