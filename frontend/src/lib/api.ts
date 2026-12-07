@@ -1,6 +1,6 @@
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
-export type JobStatus = "queued" | "transcribing" | "ready" | "failed";
+export type JobStatus = "queued" | "transcribing" | "indexing" | "ready" | "failed";
 
 export type Source = {
   id: string;
@@ -22,6 +22,22 @@ export type Transcript = {
   source_id: string;
   language: string | null;
   segments: Segment[];
+};
+
+export type Citation = {
+  number: number;
+  source_id: string;
+  source_title: string;
+  start_seconds: number;
+  end_seconds: number;
+  quote: string;
+  score: number;
+};
+
+export type Answer = {
+  found: boolean;
+  answer: string;
+  citations: Citation[];
 };
 
 export class ApiError extends Error {
@@ -51,7 +67,18 @@ export const api = {
     form.append("file", file);
     return request<{ source: Source }>("/sources", { method: "POST", body: form });
   },
+  ask: (question: string) =>
+    request<Answer>("/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+    }),
 };
+
+/** The transcript page anchor for the segment starting at `seconds`. */
+export function momentHref(sourceId: string, seconds: number): string {
+  return `/sources/${sourceId}#t-${Math.floor(seconds)}`;
+}
 
 export function formatTimestamp(totalSeconds: number): string {
   const seconds = Math.floor(totalSeconds);

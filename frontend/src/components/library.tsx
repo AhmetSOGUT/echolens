@@ -10,11 +10,13 @@ const POLL_INTERVAL_MS = 2000;
 const STATUS_STYLES: Record<JobStatus, string> = {
   queued: "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300",
   transcribing: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300",
+  indexing: "bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300",
   ready: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
   failed: "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300",
 };
 
-const isInProgress = (s: Source) => s.status === "queued" || s.status === "transcribing";
+const isInProgress = (s: Source) =>
+  s.status === "queued" || s.status === "transcribing" || s.status === "indexing";
 
 export function Library() {
   const [sources, setSources] = useState<Source[] | null>(null);

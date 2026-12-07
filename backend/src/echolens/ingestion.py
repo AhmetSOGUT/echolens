@@ -11,6 +11,9 @@ from typing import Literal
 import anyio
 import asyncpg
 
+from echolens.chunk_index import ChunkIndex
+from echolens.chunking import chunk_transcript
+from echolens.embedding import Embedder, EmbeddingError
 from echolens.transcription import (
     Transcriber,
     TranscriptionError,
@@ -19,14 +22,13 @@ from echolens.transcription import (
 
 log = logging.getLogger(__name__)
 
-JobStatus = Literal["queued", "transcribing", "ready", "failed"]
+JobStatus = Literal["queued", "transcribing", "indexing", "ready", "failed"]
 # More kinds (YouTube) arrive with their Source adapters.
 SourceKind = Literal["upload"]
 
 QUEUE_FAILED = "Could not queue the recording for transcription. Please try again."
-INTERRUPTED = "Transcription was interrupted."
-INTERRUPTED_BY_RESTART = "Transcription was interrupted by a worker restart."
-UNEXPECTED_FAILURE = "Transcription failed unexpectedly."
+# The stage a job is in names its failure: "Transcription failed unexpectedly." etc.
+_STAGES: dict[str, str] = {"transcribing": "Transcription", "indexing": "Indexing"}
 
 
 @dataclass(frozen=True)
@@ -98,6 +100,13 @@ async def list_sources(pool: asyncpg.Pool) -> list[Source]:
     return [Source(**row) for row in rows]
 
 
+async def get_titles(pool: asyncpg.Pool, source_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
+    rows = await pool.fetch(
+        "SELECT id, title FROM sources WHERE id = ANY($1::uuid[])", list(source_ids)
+    )
+    return {row["id"]: row["title"] for row in rows}
+
+
 async def get_segments(pool: asyncpg.Pool, source_id: uuid.UUID) -> list[TranscriptSegment]:
     rows = await pool.fetch(
         "SELECT start_seconds, end_seconds, text FROM transcript_segments "
@@ -122,17 +131,27 @@ async def fail_job(pool: asyncpg.Pool, job_id: uuid.UUID, error: str) -> None:
 
 
 async def fail_interrupted_jobs(pool: asyncpg.Pool) -> int:
-    """Fail jobs a dead worker left in `transcribing`. Call only when no other worker runs."""
+    """Fail jobs a dead worker left mid-way. Call only when no other worker runs."""
     rows = await pool.fetch(
-        "SELECT id FROM ingestion_jobs WHERE status = 'transcribing' ORDER BY created_at"
+        "SELECT id, status FROM ingestion_jobs WHERE status IN ('transcribing', 'indexing') "
+        "ORDER BY created_at"
     )
     for row in rows:
-        await fail_job(pool, row["id"], INTERRUPTED_BY_RESTART)
+        stage = _STAGES[row["status"]]
+        await fail_job(pool, row["id"], f"{stage} was interrupted by a worker restart.")
     return len(rows)
 
 
-async def run_ingestion(pool: asyncpg.Pool, job_id: uuid.UUID, transcriber: Transcriber) -> None:
-    """Transcribe a queued job's media and store its Transcript Segments.
+async def run_ingestion(
+    pool: asyncpg.Pool,
+    job_id: uuid.UUID,
+    *,
+    transcriber: Transcriber,
+    embedder: Embedder,
+    index: ChunkIndex,
+) -> None:
+    """Transcribe a queued job's media, store its Transcript Segments, then chunk and index
+    them for retrieval.
 
     The job always ends `ready` or `failed`, and its media file is deleted either way.
     """
@@ -148,6 +167,7 @@ async def run_ingestion(pool: asyncpg.Pool, job_id: uuid.UUID, transcriber: Tran
     source_id: uuid.UUID = row["source_id"]
     media_path = Path(row["media_path"])
 
+    stage = "Transcription"
     try:
         transcript = await transcriber.transcribe(media_path)
         async with pool.acquire() as conn, conn.transaction():
@@ -164,19 +184,27 @@ async def run_ingestion(pool: asyncpg.Pool, job_id: uuid.UUID, transcriber: Tran
                 "UPDATE sources SET language = $2 WHERE id = $1", source_id, transcript.language
             )
             await conn.execute(
-                "UPDATE ingestion_jobs SET status = 'ready', error = NULL, media_path = NULL, "
+                "UPDATE ingestion_jobs SET status = 'indexing', media_path = NULL, "
                 "updated_at = now() WHERE id = $1",
                 job_id,
             )
-    except TranscriptionError as exc:
+        await anyio.Path(media_path).unlink(missing_ok=True)
+
+        stage = "Indexing"
+        chunks = chunk_transcript(transcript.segments)
+        vectors = await embedder.embed_documents([c.text for c in chunks]) if chunks else []
+        await index.replace_source(source_id, chunks, vectors)
+        await pool.execute(
+            "UPDATE ingestion_jobs SET status = 'ready', error = NULL, updated_at = now() "
+            "WHERE id = $1",
+            job_id,
+        )
+    except (TranscriptionError, EmbeddingError) as exc:
         await fail_job(pool, job_id, str(exc))
-        return
     except asyncio.CancelledError:
         # arq cancels jobs on timeout or shutdown; record it before letting the cancel through.
-        await asyncio.shield(fail_job(pool, job_id, INTERRUPTED))
+        await asyncio.shield(fail_job(pool, job_id, f"{stage} was interrupted."))
         raise
     except Exception:
-        log.exception("ingestion crashed for job %s", job_id)
-        await fail_job(pool, job_id, UNEXPECTED_FAILURE)
-        return
-    await anyio.Path(media_path).unlink(missing_ok=True)
+        log.exception("ingestion crashed for job %s during %s", job_id, stage.lower())
+        await fail_job(pool, job_id, f"{stage} failed unexpectedly.")

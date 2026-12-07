@@ -16,7 +16,8 @@ RUN uv sync --frozen --no-dev --extra local
 
 ENV PATH="/app/.venv/bin:$PATH" \
     ECHOLENS_DATA_DIR=/data \
-    HF_HOME=/models
+    HF_HOME=/models \
+    ECHOLENS_MODEL_CACHE_DIR=/models/fastembed
 # Named volumes mounted at /data and /models inherit this ownership on first use.
 RUN useradd --system --uid 1001 echolens \
     && mkdir -p /data /models \

@@ -7,10 +7,15 @@ import anyio
 import asyncpg
 from fastapi import FastAPI, HTTPException, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from echolens import db, ingestion
+from echolens import asking, db, ingestion
+from echolens.chunk_index import ChunkIndex
 from echolens.config import Settings
+from echolens.embedders import build_embedder
+from echolens.embedding import Embedder, EmbeddingError
+from echolens.generation import AnswerGenerator, GenerationError
+from echolens.generators import build_generator
 from echolens.ingestion import IngestionJob, JobStatus, Source, SourceKind
 from echolens.queue import IngestionQueue
 from echolens.readiness import check_dependencies
@@ -74,6 +79,26 @@ class TranscriptOut(BaseModel):
     segments: list[SegmentOut]
 
 
+class AskIn(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+
+
+class CitationOut(BaseModel):
+    number: int
+    source_id: uuid.UUID
+    source_title: str
+    start_seconds: float
+    end_seconds: float
+    quote: str
+    score: float
+
+
+class AnswerOut(BaseModel):
+    found: bool
+    answer: str
+    citations: list[CitationOut]
+
+
 def _pool(request: Request) -> asyncpg.Pool:
     pool: asyncpg.Pool = request.app.state.pool
     return pool
@@ -88,16 +113,26 @@ def _not_found(what: str) -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, f"{what} not found.")
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    embedder: Embedder | None = None,
+    generator: AnswerGenerator | None = None,
+) -> FastAPI:
+    """The EchoLens API. Providers default to the configured ones; tests pass fakes."""
     settings = settings or Settings()
+    embedder = embedder or build_embedder(settings)
+    generator = generator or build_generator(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.pool = await db.create_pool(settings.database_url)
         app.state.queue = IngestionQueue(settings)
+        app.state.index = ChunkIndex(url=settings.qdrant_url, collection=settings.qdrant_collection)
         try:
             yield
         finally:
+            await app.state.index.close()
             await app.state.queue.aclose()
             await app.state.pool.close()
 
@@ -177,6 +212,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             source_id=source.id,
             language=source.language,
             segments=[SegmentOut(**s.__dict__) for s in segments],
+        )
+
+    @app.post("/ask")
+    async def ask(request: Request, body: AskIn) -> AnswerOut:
+        """Answer a question from the archive, with a Citation for every claim."""
+        question = body.question.strip()
+        if not question:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The question is empty.")
+        try:
+            answer = await asking.ask(
+                question,
+                pool=_pool(request),
+                embedder=embedder,
+                index=request.app.state.index,
+                generator=generator,
+                top_k=settings.ask_top_k,
+                min_score=settings.ask_min_score,
+            )
+        except (EmbeddingError, GenerationError) as exc:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
+        return AnswerOut(
+            found=answer.found,
+            answer=answer.text,
+            citations=[CitationOut(**c.__dict__) for c in answer.citations],
         )
 
     @app.get("/jobs/{job_id}")

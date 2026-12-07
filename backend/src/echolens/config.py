@@ -30,6 +30,16 @@ class Settings(BaseSettings):
     faster_whisper_device: str = "auto"
     faster_whisper_compute_type: str = "default"
 
+    # Indexing and retrieval
+    qdrant_collection: str = "echolens_chunks"
+    embedding_model: str = "BAAI/bge-m3"
+    model_cache_dir: Path | None = None  # where local models are downloaded; Docker: /models
+    ask_top_k: int = 8
+    ask_min_score: float = 0.4  # bge-m3 cosine similarity below this counts as irrelevant
+
+    # Answer generation (Groq free tier; uses ECHOLENS_GROQ_API_KEY)
+    generator_model: str = "openai/gpt-oss-120b"
+
     @property
     def uploads_dir(self) -> Path:
         return self.data_dir / "uploads"

@@ -20,6 +20,7 @@ local = [
     # faster-whisper 1.2 passes `metadata_errors` to av.open(), which PyAV 16 removed.
     "av>=11,<16",
     "faster-whisper>=1.1",
+    "fastembed>=0.7",
 ]
 
 [dependency-groups]
@@ -60,5 +61,5 @@ packages = ["echolens"]
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["faster_whisper"]
+module = ["faster_whisper", "fastembed", "fastembed.*"]
 ignore_missing_imports = true
