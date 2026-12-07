@@ -2,14 +2,16 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import date, datetime
+from typing import Annotated
 
 import anyio
 import asyncpg
-from fastapi import FastAPI, HTTPException, Request, Response, UploadFile, status
+from fastapi import FastAPI, Form, HTTPException, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from echolens import asking, db, ingestion
+from echolens import asking, db, ingestion, source_collections
 from echolens.chunk_index import ChunkIndex
 from echolens.config import Settings
 from echolens.embedders import build_embedder
@@ -20,6 +22,7 @@ from echolens.ingestion import IngestionJob, JobStatus, Source
 from echolens.licensing import license_warning
 from echolens.queue import IngestionQueue
 from echolens.readiness import check_dependencies
+from echolens.source_collections import Collection
 from echolens.sources import SourceKind, SourceRejected, VideoMetadata
 from echolens.uploads import EmptyUpload, FileUploadAdapter, NotMedia, UploadTooLarge
 from echolens.youtube import (
@@ -66,6 +69,7 @@ class SourceOut(BaseModel):
     # Who appears in it, extracted from its metadata; empty when unknown.
     hosts: list[str]
     guests: list[str]
+    collection_ids: list[uuid.UUID]
 
     @classmethod
     def of(cls, source: Source) -> "SourceOut":
@@ -80,6 +84,7 @@ class SourceOut(BaseModel):
             video=_video_out(source.video),
             hosts=source.speakers.hosts,
             guests=source.speakers.guests,
+            collection_ids=source.collection_ids,
         )
 
 
@@ -138,12 +143,30 @@ class TranscriptOut(BaseModel):
     segments: list[SegmentOut]
 
 
+class CollectionIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+class CollectionOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    created_at: datetime
+    source_count: int
+
+    @classmethod
+    def of(cls, collection: Collection) -> "CollectionOut":
+        return cls(**collection.__dict__)
+
+
 class YouTubeIn(BaseModel):
     url: str = Field(min_length=1, max_length=2000)
+    collection_id: uuid.UUID | None = None  # the Collection to add it into
 
 
 class AskIn(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
+    # Answer only from this Collection's Sources; from the whole archive when None.
+    collection_id: uuid.UUID | None = None
 
 
 class CitationOut(BaseModel):
@@ -212,6 +235,16 @@ def create_app(
         allow_headers=["*"],
     )
 
+    @app.exception_handler(source_collections.UnknownCollection)
+    async def unknown_collection(
+        request: Request, exc: source_collections.UnknownCollection
+    ) -> JSONResponse:
+        return JSONResponse({"detail": "Collection not found."}, status.HTTP_404_NOT_FOUND)
+
+    @app.exception_handler(source_collections.NameTaken)
+    async def name_taken(request: Request, exc: source_collections.NameTaken) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status.HTTP_409_CONFLICT)
+
     @app.get("/health")
     async def health() -> dict[str, str]:
         """Liveness: the API process is up."""
@@ -240,9 +273,22 @@ def create_app(
     def rejected(exc: SourceRejected) -> HTTPException:
         return HTTPException(_REJECTION_STATUS[type(exc)], str(exc))
 
+    async def require_collection(request: Request, collection_id: uuid.UUID | None) -> None:
+        """Fail early, before any media is fetched, for an unknown Collection. (Adding into
+        it still fails with UnknownCollection if it is deleted meanwhile.)"""
+        if collection_id is not None:
+            if await source_collections.get(_pool(request), collection_id) is None:
+                raise source_collections.UnknownCollection(collection_id)
+
     @app.post("/sources", status_code=status.HTTP_202_ACCEPTED)
-    async def add_upload(request: Request, file: UploadFile) -> IngestionStarted:
-        """Upload an audio or video file; it is transcribed in the background."""
+    async def add_upload(
+        request: Request,
+        file: UploadFile,
+        collection_id: Annotated[uuid.UUID | None, Form()] = None,
+    ) -> IngestionStarted:
+        """Upload an audio or video file, optionally into a Collection; it is transcribed in
+        the background."""
+        await require_collection(request, collection_id)
         source_id = uuid.uuid4()
         adapter = FileUploadAdapter(file, max_bytes=settings.max_upload_bytes)
         try:
@@ -256,6 +302,7 @@ def create_app(
                 kind=media.kind,
                 title=media.title,
                 media_path=media.path,
+                collection_id=collection_id,
             )
         except BaseException:
             await anyio.Path(media.path).unlink(missing_ok=True)
@@ -270,15 +317,17 @@ def create_app(
     async def add_youtube_video(
         request: Request, response: Response, body: YouTubeIn
     ) -> IngestionStarted:
-        """Add a YouTube video by URL. The worker downloads only its audio, transcribes it and
-        deletes it; until then the Source is titled with its URL.
+        """Add a YouTube video by URL, optionally into a Collection. The worker downloads only
+        its audio, transcribes it and deletes it; until then the Source is titled with its URL.
 
         A video already in the archive is not added again: its Source and latest job are
-        returned with 200 instead."""
+        returned with 200 instead, and it joins the Collection."""
         video_id = parse_video_id(body.url)
         if video_id is None:
             raise rejected(NotAYouTubeVideo())
-        source, job, created = await ingestion.add_youtube_source(_pool(request), video_id)
+        source, job, created = await ingestion.add_youtube_source(
+            _pool(request), video_id, body.collection_id
+        )
         if not created:
             response.status_code = status.HTTP_200_OK
             return IngestionStarted.of(source, job)
@@ -286,11 +335,13 @@ def create_app(
 
     @app.post("/sources/youtube/playlist", status_code=status.HTTP_202_ACCEPTED)
     async def add_youtube_playlist(request: Request, body: YouTubeIn) -> PlaylistAdded:
-        """Add every video of a YouTube playlist, each as its own Source. Videos already in
-        the archive are not added again; they are listed under `existing`."""
+        """Add every video of a YouTube playlist, each as its own Source, optionally into a
+        Collection. Videos already in the archive are not added again; they are listed under
+        `existing`, and join the Collection."""
         playlist_id = parse_playlist_id(body.url)
         if playlist_id is None:
             raise rejected(NotAYouTubePlaylist())
+        await require_collection(request, body.collection_id)
         try:
             playlist = await youtube.list_playlist(playlist_id)
         except SourceRejected as exc:
@@ -298,7 +349,9 @@ def create_app(
         added: list[IngestionStarted] = []
         existing: list[IngestionStarted] = []
         for video_id in dict.fromkeys(playlist.video_ids):  # each video once, in order
-            source, job, created = await ingestion.add_youtube_source(_pool(request), video_id)
+            source, job, created = await ingestion.add_youtube_source(
+                _pool(request), video_id, body.collection_id
+            )
             if created:
                 added.append(await queue(request, source, job))
             else:
@@ -328,6 +381,18 @@ def create_app(
             raise _not_found("Source")
         return SourceOut.of(source)
 
+    @app.delete("/sources/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
+    async def delete_source(request: Request, source_id: uuid.UUID) -> None:
+        """Delete a Source and all of its data, so it never shows up in answers again."""
+        deleted = await ingestion.delete_source(
+            _pool(request),
+            request.app.state.index,
+            source_id,
+            kept_audio_dir=settings.kept_audio_dir,
+        )
+        if not deleted:
+            raise _not_found("Source")
+
     @app.get("/sources/{source_id}/transcript")
     async def get_transcript(request: Request, source_id: uuid.UUID) -> TranscriptOut:
         source = await ingestion.get_source(_pool(request), source_id)
@@ -342,10 +407,14 @@ def create_app(
 
     @app.post("/ask")
     async def ask(request: Request, body: AskIn) -> AnswerOut:
-        """Answer a question from the archive, with a Citation for every claim."""
+        """Answer a question from the archive, or from one Collection, with a Citation for
+        every claim."""
         question = body.question.strip()
         if not question:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The question is empty.")
+        source_ids = None
+        if body.collection_id is not None:
+            source_ids = await source_collections.source_ids(_pool(request), body.collection_id)
         try:
             answer = await asking.ask(
                 question,
@@ -355,6 +424,7 @@ def create_app(
                 generator=generator,
                 top_k=settings.ask_top_k,
                 min_score=settings.ask_min_score,
+                source_ids=source_ids,
             )
         except (EmbeddingError, GenerationError) as exc:
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
@@ -363,6 +433,51 @@ def create_app(
             answer=answer.text,
             citations=[CitationOut(**c.__dict__) for c in answer.citations],
         )
+
+    def collection_name(body: CollectionIn) -> str:
+        name = body.name.strip()
+        if not name:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The name is empty.")
+        return name
+
+    @app.post("/collections", status_code=status.HTTP_201_CREATED)
+    async def create_collection(request: Request, body: CollectionIn) -> CollectionOut:
+        """Create a named Collection to add Sources to."""
+        collection = await source_collections.create(_pool(request), collection_name(body))
+        return CollectionOut.of(collection)
+
+    @app.patch("/collections/{collection_id}")
+    async def rename_collection(
+        request: Request, collection_id: uuid.UUID, body: CollectionIn
+    ) -> CollectionOut:
+        """Rename a Collection. Names are unique, ignoring case."""
+        name = collection_name(body)
+        collection = await source_collections.rename(_pool(request), collection_id, name)
+        if collection is None:
+            raise _not_found("Collection")
+        return CollectionOut.of(collection)
+
+    @app.delete("/collections/{collection_id}", status_code=status.HTTP_204_NO_CONTENT)
+    async def delete_collection(request: Request, collection_id: uuid.UUID) -> None:
+        """Delete a Collection. Its Sources stay in the archive."""
+        if not await source_collections.delete(_pool(request), collection_id):
+            raise _not_found("Collection")
+
+    @app.delete(
+        "/collections/{collection_id}/sources/{source_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+    )
+    async def remove_from_collection(
+        request: Request, collection_id: uuid.UUID, source_id: uuid.UUID
+    ) -> None:
+        """Take a Source out of a Collection. It stays in the archive."""
+        if not await source_collections.remove_source(_pool(request), collection_id, source_id):
+            raise _not_found("Source in that Collection")
+
+    @app.get("/collections")
+    async def list_collections(request: Request) -> list[CollectionOut]:
+        """Every Collection, by name, with how many Sources it holds."""
+        return [CollectionOut.of(c) for c in await source_collections.list_all(_pool(request))]
 
     @app.get("/jobs/{job_id}")
     async def get_job(request: Request, job_id: uuid.UUID) -> JobOut:

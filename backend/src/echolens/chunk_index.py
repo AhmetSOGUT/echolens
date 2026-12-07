@@ -76,14 +76,34 @@ class ChunkIndex:
             wait=True,
         )
 
-    async def search(self, vector: Sequence[float], *, limit: int) -> list[ScoredChunk]:
-        """The most similar chunks, best first. Empty until something has been indexed."""
+    async def search(
+        self,
+        vector: Sequence[float],
+        *,
+        limit: int,
+        source_ids: set[uuid.UUID] | None = None,
+    ) -> list[ScoredChunk]:
+        """The most similar chunks, best first, from the given Sources only, or from all of
+        them when `source_ids` is None. Empty until something has been indexed."""
+        if source_ids is not None and not source_ids:
+            return []
         if not await self._client.collection_exists(self._collection):
             return []
+        only_these = None
+        if source_ids is not None:
+            only_these = models.Filter(
+                must=[
+                    models.FieldCondition(
+                        key="source_id",
+                        match=models.MatchAny(any=[str(s) for s in source_ids]),
+                    )
+                ]
+            )
         response = await self._client.query_points(
             self._collection,
             query=list(vector),
             using=DENSE_VECTOR,
+            query_filter=only_these,
             limit=limit,
             with_payload=True,
         )

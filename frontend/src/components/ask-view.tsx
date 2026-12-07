@@ -1,10 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 
+import { CollectionSelect, useCollectionChoice } from "@/components/collections";
 import { YouTubePlayer, type PlayerPosition } from "@/components/youtube-player";
-import { api, formatTimestamp, timestampHref, type Answer, type Citation } from "@/lib/api";
+import {
+  api,
+  formatTimestamp,
+  timestampHref,
+  type Answer,
+  type Citation,
+  type Collection,
+} from "@/lib/api";
 
 const TIMESTAMP_CLASS = "font-mono text-sky-700 hover:underline dark:text-sky-400";
 
@@ -36,6 +44,13 @@ export function AskView() {
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [player, setPlayer] = useState<PlayerPosition | null>(null);
+  const [collections, setCollections] = useState<Collection[]>([]);
+  const collection = useCollectionChoice(collections);
+
+  useEffect(() => {
+    // Without the list, questions still search the whole archive.
+    api.listCollections().then(setCollections, () => setCollections([]));
+  }, []);
 
   function play(citation: Citation, videoId: string) {
     setPlayer((previous) => ({
@@ -53,7 +68,7 @@ export function AskView() {
     setError(null);
     setPlayer(null);
     try {
-      setAnswer(await api.ask(question));
+      setAnswer(await api.ask(question, collection.chosen));
     } catch (err) {
       setAnswer(null);
       setError(err instanceof Error ? err.message : "Could not get an answer");
@@ -88,6 +103,16 @@ export function AskView() {
           {asking ? "Searching…" : "Ask"}
         </button>
       </form>
+      {collections.length > 0 && (
+        <CollectionSelect
+          id="ask-collection"
+          label="Search in"
+          noneLabel="The whole archive"
+          collections={collections}
+          value={collection.value}
+          onChange={collection.setValue}
+        />
+      )}
 
       {error && <p className="text-red-600">{error}</p>}
 

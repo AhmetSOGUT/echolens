@@ -30,6 +30,16 @@ export type Source = {
   /** Who appears in it, as its title and description name them; empty when unknown. */
   hosts: string[];
   guests: string[];
+  /** The Collections it is in; empty when none. */
+  collection_ids: string[];
+};
+
+/** A named group of Sources that questions can be scoped to. */
+export type Collection = {
+  id: string;
+  name: string;
+  created_at: string;
+  source_count: number;
 };
 
 export type Job = {
@@ -94,15 +104,21 @@ export class ApiError extends Error {
   }
 }
 
-async function requestWithStatus<T>(
-  path: string,
-  init?: RequestInit,
-): Promise<{ status: number; body: T }> {
+/** The response, or an ApiError with the backend's message when it isn't a success. */
+async function fetchOk(path: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(`${API_URL}${path}`, { cache: "no-store", ...init });
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { detail?: string } | null;
     throw new ApiError(response.status, body?.detail ?? `Request failed (${response.status})`);
   }
+  return response;
+}
+
+async function requestWithStatus<T>(
+  path: string,
+  init?: RequestInit,
+): Promise<{ status: number; body: T }> {
+  const response = await fetchOk(path, init);
   return { status: response.status, body: (await response.json()) as T };
 }
 
@@ -110,27 +126,55 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await requestWithStatus<T>(path, init)).body;
 }
 
+function sendJson(method: string, body: unknown): RequestInit {
+  return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+}
+
 function postJson(body: unknown): RequestInit {
-  return { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  return sendJson("POST", body);
+}
+
+/** For requests answered with 204 No Content. */
+async function requestNoContent(path: string, init: RequestInit): Promise<void> {
+  await fetchOk(path, init);
 }
 
 export const api = {
   listSources: () => request<Source[]>("/sources"),
   getSource: (id: string) => request<Source>(`/sources/${id}`),
   getTranscript: (id: string) => request<Transcript>(`/sources/${id}/transcript`),
-  uploadSource: (file: File) => {
+  /** Into the Collection `collectionId`, when given. */
+  uploadSource: (file: File, collectionId?: string) => {
     const form = new FormData();
     form.append("file", file);
+    if (collectionId) form.append("collection_id", collectionId);
     return request<{ source: Source }>("/sources", { method: "POST", body: form });
   },
-  /** 200 instead of 202 means the video was already in the archive. */
-  addYouTubeVideo: async (url: string): Promise<YouTubeVideoAdded> => {
-    const { status, body } = await requestWithStatus<IngestionStarted>("/sources/youtube", postJson({ url }));
+  /** 200 instead of 202 means the video was already in the archive (it still joins the
+   * Collection). */
+  addYouTubeVideo: async (url: string, collectionId?: string): Promise<YouTubeVideoAdded> => {
+    const { status, body } = await requestWithStatus<IngestionStarted>(
+      "/sources/youtube",
+      postJson({ url, collection_id: collectionId ?? null }),
+    );
     return { ...body, alreadyInArchive: status === 200 };
   },
-  addYouTubePlaylist: (url: string) => request<PlaylistAdded>("/sources/youtube/playlist", postJson({ url })),
+  addYouTubePlaylist: (url: string, collectionId?: string) =>
+    request<PlaylistAdded>("/sources/youtube/playlist", postJson({ url, collection_id: collectionId ?? null })),
   retrySource: (id: string) => request<IngestionStarted>(`/sources/${id}/retry`, { method: "POST" }),
-  ask: (question: string) => request<Answer>("/ask", postJson({ question })),
+  /** Deletes the Source and all of its data. */
+  deleteSource: (id: string) => requestNoContent(`/sources/${id}`, { method: "DELETE" }),
+  listCollections: () => request<Collection[]>("/collections"),
+  createCollection: (name: string) => request<Collection>("/collections", postJson({ name })),
+  renameCollection: (id: string, name: string) =>
+    request<Collection>(`/collections/${id}`, sendJson("PATCH", { name })),
+  /** Its Sources stay in the archive. */
+  deleteCollection: (id: string) => requestNoContent(`/collections/${id}`, { method: "DELETE" }),
+  removeFromCollection: (collectionId: string, sourceId: string) =>
+    requestNoContent(`/collections/${collectionId}/sources/${sourceId}`, { method: "DELETE" }),
+  /** Within the Collection `collectionId`, or the whole archive when none is given. */
+  ask: (question: string, collectionId?: string) =>
+    request<Answer>("/ask", postJson({ question, collection_id: collectionId ?? null })),
 };
 
 /** Job statuses of a Source that is still being ingested. */

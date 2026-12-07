@@ -1,9 +1,11 @@
 """Sources, ingestion jobs and Transcript Segments: storage and the ingestion pipeline."""
 
 import asyncio
+import functools
 import logging
 import shutil
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -14,6 +16,7 @@ import anyio.to_thread
 import asyncpg
 from asyncpg.pool import PoolConnectionProxy
 
+from echolens import source_collections
 from echolens.chunk_index import ChunkIndex
 from echolens.chunking import chunk_transcript
 from echolens.embedding import Embedder, EmbeddingError
@@ -60,6 +63,7 @@ class Source:
     created_at: datetime
     video: VideoMetadata | None
     speakers: Speakers  # as extracted from the video's metadata; empty when unknown
+    collection_ids: list[uuid.UUID]  # the Collections it is in, in the order it joined them
 
 
 @dataclass(frozen=True)
@@ -87,7 +91,9 @@ class IngestionJob:
 _SOURCE_SELECT = """
 SELECT s.id, s.kind, s.title, s.language, s.created_at, j.status, j.error,
        s.video_id, s.url, s.channel, s.description, s.published_on, s.duration_seconds,
-       s.license, s.hosts, s.guests
+       s.license, s.hosts, s.guests,
+       ARRAY(SELECT collection_id FROM collection_sources
+             WHERE source_id = s.id ORDER BY added_at) AS collection_ids
 FROM sources s
 JOIN LATERAL (
     SELECT status, error FROM ingestion_jobs
@@ -126,6 +132,7 @@ def _source(row: asyncpg.Record) -> Source:
         created_at=row["created_at"],
         video=video,
         speakers=_speakers(row),
+        collection_ids=list(row["collection_ids"]),
     )
 
 
@@ -136,13 +143,18 @@ async def create_source(
     kind: SourceKind,
     title: str,
     media_path: Path,
+    collection_id: uuid.UUID | None = None,
 ) -> tuple[Source, IngestionJob]:
-    """Record a new Source with its media already stored (an upload), and its first
-    ingestion job, queued. YouTube Sources are added with `add_youtube_source`."""
+    """Record a new Source with its media already stored (an upload), in the given
+    Collection, and its first ingestion job, queued. YouTube Sources are added with
+    `add_youtube_source`.
+
+    Raises UnknownCollection, recording nothing, when there is no such Collection."""
     async with pool.acquire() as conn, conn.transaction():
         await conn.execute(
             "INSERT INTO sources (id, kind, title) VALUES ($1, $2, $3)", source_id, kind, title
         )
+        await source_collections.add_source(conn, collection_id, source_id)
         job_row = await conn.fetchrow(
             f"INSERT INTO ingestion_jobs (id, source_id, status, media_path) "
             f"VALUES ($1, $2, 'queued', $3) RETURNING {_JOB_COLUMNS}",
@@ -156,10 +168,13 @@ async def create_source(
 
 
 async def add_youtube_source(
-    pool: asyncpg.Pool, video_id: str
+    pool: asyncpg.Pool, video_id: str, collection_id: uuid.UUID | None = None
 ) -> tuple[Source, IngestionJob, bool]:
     """The Source of a YouTube video and its latest job: a new one, queued, unless the
-    video is already in the archive. The flag says whether it was created."""
+    video is already in the archive. The flag says whether it was created. Either way the
+    Source ends up in the given Collection.
+
+    Raises UnknownCollection, recording nothing, when there is no such Collection."""
     url = watch_url(video_id)
     async with pool.acquire() as conn, conn.transaction():
         # Serialise adds of the same video, so two at once can't both create it.
@@ -168,6 +183,9 @@ async def add_youtube_source(
             f"{_SOURCE_SELECT} WHERE s.video_id = $1 ORDER BY s.created_at LIMIT 1", video_id
         )
         if source_row is not None:
+            await source_collections.add_source(conn, collection_id, source_row["id"])
+            source_row = await conn.fetchrow(f"{_SOURCE_SELECT} WHERE s.id = $1", source_row["id"])
+            assert source_row is not None
             job_row = await conn.fetchrow(
                 f"SELECT {_JOB_COLUMNS} FROM ingestion_jobs WHERE source_id = $1 "
                 "ORDER BY created_at DESC LIMIT 1",
@@ -182,6 +200,7 @@ async def add_youtube_source(
             url,
             video_id,
         )
+        await source_collections.add_source(conn, collection_id, source_id)
         job_row = await conn.fetchrow(
             f"INSERT INTO ingestion_jobs (id, source_id, status, source_url) "
             f"VALUES ($1, $2, 'queued', $3) RETURNING {_JOB_COLUMNS}",
@@ -236,6 +255,51 @@ async def get_segments(pool: asyncpg.Pool, source_id: uuid.UUID) -> list[Transcr
         source_id,
     )
     return [TranscriptSegment(**row) for row in rows]
+
+
+async def delete_source(
+    pool: asyncpg.Pool, index: ChunkIndex, source_id: uuid.UUID, *, kept_audio_dir: Path
+) -> bool:
+    """Delete a Source and everything held about it: its rows (jobs, Transcript Segments,
+    Collection memberships), its chunks in the index, its stored media and its kept audio.
+    False when there is no such Source.
+
+    The index is cleared before the rows are committed, so a failure deletes nothing. A
+    worker still ingesting the Source finds its job gone and clears what it indexed.
+    """
+    async with pool.acquire() as conn, conn.transaction():
+        media_paths = [
+            row["media_path"]
+            for row in await conn.fetch(
+                "SELECT media_path FROM ingestion_jobs WHERE source_id = $1 FOR UPDATE",
+                source_id,
+            )
+            if row["media_path"] is not None
+        ]
+        deleted = await conn.execute("DELETE FROM sources WHERE id = $1", source_id)
+        if deleted == "DELETE 0":
+            return False
+        await index.delete_source(source_id)
+    await _remove_files(source_id, map(Path, media_paths), kept_audio_dir)
+    return True
+
+
+async def _remove_files(
+    source_id: uuid.UUID, media_paths: Iterable[Path], kept_audio_dir: Path | None
+) -> None:
+    """Delete a Source's media files (with any parts split from them) and its kept audio."""
+    for media_path in media_paths:
+        await anyio.Path(media_path).unlink(missing_ok=True)
+        await anyio.to_thread.run_sync(
+            functools.partial(shutil.rmtree, parts_dir_for(media_path), ignore_errors=True)
+        )
+    if kept_audio_dir is not None:
+        async for kept in anyio.Path(kept_audio_dir).glob(f"{source_id}.*"):
+            await kept.unlink(missing_ok=True)
+
+
+class _SourceDeleted(Exception):
+    """The Source was deleted while its job ran: the job's row is gone."""
 
 
 class NotRetryable(Exception):
@@ -339,6 +403,7 @@ async def run_ingestion(
     source_id: uuid.UUID = row["source_id"]
 
     stage: JobStatus = row["status"]
+    media_path: Path | None = None
     try:
         if stage == "indexing":
             segments = await get_segments(pool, source_id)
@@ -360,11 +425,18 @@ async def run_ingestion(
                 media_path = Path(row["media_path"])
 
             transcript = await transcribe_recording(transcriber, media_path)
-            if kept_audio_dir is not None:
-                # Move it before the job forgets its path, so a failed move still lets
-                # `fail_job` delete the upload.
-                await _keep_audio(media_path, source_id, kept_audio_dir)
             async with pool.acquire() as conn, conn.transaction():
+                # Lock the job: if the Source was deleted meanwhile it is gone, and a delete
+                # from now on waits for this to commit, then deletes what it stored.
+                locked = await conn.fetchval(
+                    "SELECT 1 FROM ingestion_jobs WHERE id = $1 FOR UPDATE", job_id
+                )
+                if locked is None:
+                    raise _SourceDeleted
+                if kept_audio_dir is not None:
+                    # Move it before the job forgets its path, so a failed move still lets
+                    # `fail_job` delete the upload.
+                    await _keep_audio(media_path, source_id, kept_audio_dir)
                 await conn.execute(
                     "DELETE FROM transcript_segments WHERE source_id = $1", source_id
                 )
@@ -391,11 +463,18 @@ async def run_ingestion(
         chunks = chunk_transcript(segments)
         vectors = await embedder.embed_documents([c.text for c in chunks]) if chunks else []
         await index.replace_source(source_id, chunks, vectors)
-        await pool.execute(
+        finished = await pool.execute(
             "UPDATE ingestion_jobs SET status = 'ready', error = NULL, updated_at = now() "
             "WHERE id = $1",
             job_id,
         )
+        if finished == "UPDATE 0":
+            raise _SourceDeleted
+    except _SourceDeleted:
+        # `delete_source` may have run before this job stored or indexed anything.
+        log.info("Source %s was deleted while %s; discarding what its job made", source_id, stage)
+        await index.delete_source(source_id)
+        await _remove_files(source_id, [media_path] if media_path else [], kept_audio_dir)
     except (VideoUnavailable, LicenseRejected, TranscriptionError, EmbeddingError) as exc:
         await fail_job(pool, job_id, str(exc))
     except asyncio.CancelledError:
@@ -426,7 +505,7 @@ async def _download(
     license_policy: LicensePolicy,
 ) -> DownloadedAudio:
     """Download a YouTube Source's audio, record its video metadata and hand the job on to
-    transcription.
+    transcription. Raises _SourceDeleted, with the audio deleted, when the Source is gone.
 
     Raises LicenseRejected, with the video's metadata recorded, when the license policy
     refuses the video."""
@@ -447,12 +526,14 @@ async def _download(
     try:
         async with pool.acquire() as conn, conn.transaction():
             await _record_video(conn, source_id, audio.metadata)
-            await conn.execute(
+            handed_on = await conn.execute(
                 "UPDATE ingestion_jobs SET status = 'transcribing', media_path = $2, "
                 "updated_at = now() WHERE id = $1",
                 job_id,
                 str(audio.path),
             )
+            if handed_on == "UPDATE 0":
+                raise _SourceDeleted
     except BaseException:
         await anyio.Path(audio.path).unlink(missing_ok=True)
         raise

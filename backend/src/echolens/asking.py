@@ -50,10 +50,16 @@ async def ask(
     generator: AnswerGenerator,
     top_k: int,
     min_score: float,
+    source_ids: set[uuid.UUID] | None = None,
 ) -> Answer:
-    """Answer from the archive only. When nothing relevant is retrieved, or the generator
-    finds the evidence insufficient, the answer is NOT_FOUND."""
-    hits = await index.search(await embedder.embed_query(question), limit=top_k)
+    """Answer from the archive only: from the given Sources, or from all of them when
+    `source_ids` is None. When nothing relevant is retrieved, or the generator finds the
+    evidence insufficient, the answer is NOT_FOUND."""
+    if source_ids is not None and not source_ids:
+        return _NOT_FOUND_ANSWER
+    hits = await index.search(
+        await embedder.embed_query(question), limit=top_k, source_ids=source_ids
+    )
     hits = [h for h in hits if h.score >= min_score]
     sources = await ingestion.get_cited_sources(pool, {h.source_id for h in hits})
     # A Source deleted after indexing is missing; its chunks are no longer evidence.

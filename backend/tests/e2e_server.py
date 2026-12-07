@@ -38,7 +38,13 @@ from tests.fakes import (
 PLAYLIST_ID = "PLe2eSearchTalks"
 FLAKY_VIDEO_ID = "e2eFlaky002"
 PLAYLIST = Playlist(title="Search talks", video_ids=["e2eSteady01", FLAKY_VIDEO_ID])
-TITLES = {"e2eSteady01": "Steady talk", FLAKY_VIDEO_ID: "Flaky talk"}
+# A video the Collections test adds into a Collection: the search talk under its own title.
+COLLECTED_VIDEO_ID = "e2eCollect1"
+TITLES = {
+    "e2eSteady01": "Steady talk",
+    FLAKY_VIDEO_ID: "Flaky talk",
+    COLLECTED_VIDEO_ID: "Collected talk",
+}
 # The playlist's talks are about something else, so they never tie with the search talk
 # in another test's answer.
 GARDENING_TALK = Transcript(
@@ -113,7 +119,7 @@ async def _reset(settings: Settings, admin_url: str) -> None:
 
     pool = await db.create_pool(settings.database_url)  # also migrates
     try:
-        await pool.execute("TRUNCATE sources CASCADE")
+        await pool.execute("TRUNCATE sources, collections CASCADE")
     finally:
         await pool.close()
 
