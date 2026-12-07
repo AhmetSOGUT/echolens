@@ -40,7 +40,7 @@ class FakeTranscriber:
     """Deterministic stand-in for Whisper: returns a fixed Transcript, or raises a given error."""
 
     def __init__(
-        self, transcript: Transcript | None = None, error: Exception | None = None
+        self, transcript: Transcript | None = None, error: BaseException | None = None
     ) -> None:
         self.transcript = transcript or Transcript(
             language="en",
