@@ -11,6 +11,8 @@ from typing import Protocol
 
 @dataclass(frozen=True)
 class Speakers:
+    """Who appears in a recording, by role. Either list may be empty."""
+
     hosts: list[str] = field(default_factory=list)
     guests: list[str] = field(default_factory=list)
 

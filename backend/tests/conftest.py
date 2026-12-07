@@ -157,7 +157,7 @@ class WorkerRunner(Protocol):
         *,
         embedder: Embedder | None = None,
         youtube: YouTubeResolver | None = None,
-        speakers: SpeakerExtractor | None = None,
+        speaker_extractor: SpeakerExtractor | None = None,
         settings: Settings = ...,
     ) -> Awaitable[None]: ...
 
@@ -172,7 +172,7 @@ def run_worker(settings: Settings) -> WorkerRunner:
         *,
         embedder: Embedder | None = None,
         youtube: YouTubeResolver | None = None,
-        speakers: SpeakerExtractor | None = None,
+        speaker_extractor: SpeakerExtractor | None = None,
         settings: Settings = settings,
     ) -> None:
         pool = await db.create_pool(settings.database_url)
@@ -183,7 +183,7 @@ def run_worker(settings: Settings) -> WorkerRunner:
                 "transcriber": transcriber,
                 "embedder": embedder or FakeEmbedder(),
                 "youtube": youtube or FakeYouTubeResolver(),
-                "speakers": speakers or FakeSpeakerExtractor(),
+                "speaker_extractor": speaker_extractor or FakeSpeakerExtractor(),
             },
             burst=True,
         )

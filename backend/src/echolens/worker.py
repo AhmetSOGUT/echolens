@@ -29,7 +29,7 @@ async def ingest(ctx: dict[str, Any], job_id: str) -> None:
         embedder=ctx["embedder"],
         index=ctx["index"],
         youtube=ctx["youtube"],
-        speakers=ctx["speakers"],
+        speaker_extractor=ctx["speaker_extractor"],
         media_dir=ctx["media_dir"],
         kept_audio_dir=ctx["kept_audio_dir"],
         license_policy=ctx["license_policy"],
@@ -55,7 +55,7 @@ def build_worker(
             ctx["transcriber"] = build_transcriber(settings)
             ctx["embedder"] = build_embedder(settings)
             ctx["youtube"] = YtDlpResolver(max_duration_seconds=settings.max_video_seconds)
-            ctx["speakers"] = build_speaker_extractor(settings)
+            ctx["speaker_extractor"] = build_speaker_extractor(settings)
         ctx["media_dir"] = settings.uploads_dir
         ctx["license_policy"] = settings.license_policy
         ctx["kept_audio_dir"] = settings.kept_audio_dir if settings.keep_audio else None

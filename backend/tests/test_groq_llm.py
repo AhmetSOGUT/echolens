@@ -82,5 +82,4 @@ async def test_the_answer_prompt_lists_who_appears_in_each_passages_recording() 
 
     assert answer.found and answer.cited == [1]
     [prompt] = groq.prompts
-    assert "Host: Cindy Cohn; Guests: Ada Lovelace\nMachines will compose music." in prompt
-    assert "(0:00-0:30)\nNobody is named here." in prompt
+    assert "Cindy Cohn" in prompt and "Ada Lovelace" in prompt

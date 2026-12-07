@@ -87,7 +87,7 @@ async def _chat_json(
 ) -> str:
     """Ask a Groq-hosted model for a JSON object; returns its raw content."""
     if not api_key:
-        raise GenerationError("Answering needs a Groq API key: set ECHOLENS_GROQ_API_KEY.")
+        raise GenerationError("Groq needs an API key: set ECHOLENS_GROQ_API_KEY.")
     try:
         async with httpx.AsyncClient(timeout=timeout_seconds, transport=transport) as client:
             response = await client.post(
@@ -109,7 +109,7 @@ async def _chat_json(
     if response.status_code == 429:
         raise GenerationError("Groq's rate limit was reached. Try again later.")
     if response.status_code >= 400:
-        raise GenerationError(f"Groq could not answer (HTTP {response.status_code}).")
+        raise GenerationError(f"Groq returned an error (HTTP {response.status_code}).")
     try:
         return str(response.json()["choices"][0]["message"]["content"])
     except (ValueError, LookupError, TypeError) as exc:

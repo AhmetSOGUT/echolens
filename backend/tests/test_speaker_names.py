@@ -25,7 +25,7 @@ async def test_host_and_guest_names_are_extracted_at_ingestion_and_shown_on_the_
     source_id = await _add(client)
     extractor = FakeSpeakerExtractor(SPEAKERS)
 
-    await run_worker(FakeTranscriber(), speakers=extractor)
+    await run_worker(FakeTranscriber(), speaker_extractor=extractor)
 
     source = (await client.get(f"/sources/{source_id}")).json()
     assert source["status"] == "ready"
@@ -43,7 +43,7 @@ async def test_a_failed_extraction_leaves_the_source_ready_without_names(
     source_id = await _add(client)
     failing = FakeSpeakerExtractor(error=SpeakerExtractionError("Groq's rate limit was reached."))
 
-    await run_worker(FakeTranscriber(transcript=SEARCH_TALK), speakers=failing)
+    await run_worker(FakeTranscriber(transcript=SEARCH_TALK), speaker_extractor=failing)
 
     source = (await client.get(f"/sources/{source_id}")).json()
     assert source["status"] == "ready"
@@ -60,7 +60,8 @@ async def test_the_answer_generator_gets_the_names_as_source_context(
     async with make_client(settings, generator=generator) as client:
         await _add(client)
         await run_worker(
-            FakeTranscriber(transcript=SEARCH_TALK), speakers=FakeSpeakerExtractor(SPEAKERS)
+            FakeTranscriber(transcript=SEARCH_TALK),
+            speaker_extractor=FakeSpeakerExtractor(SPEAKERS),
         )
 
         body = (

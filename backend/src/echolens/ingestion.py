@@ -19,7 +19,7 @@ from echolens.chunking import chunk_transcript
 from echolens.embedding import Embedder, EmbeddingError
 from echolens.licensing import LicensePolicy, LicenseRejected, check_license
 from echolens.sources import SourceKind, VideoMetadata
-from echolens.speakers import SpeakerExtractor, Speakers
+from echolens.speakers import SpeakerExtractionError, SpeakerExtractor, Speakers
 from echolens.transcription import (
     Transcriber,
     TranscriptionError,
@@ -98,6 +98,10 @@ JOIN LATERAL (
 _JOB_COLUMNS = "id, source_id, status, error, created_at, updated_at"
 
 
+def _speakers(row: asyncpg.Record) -> Speakers:
+    return Speakers(hosts=list(row["hosts"]), guests=list(row["guests"]))
+
+
 def _source(row: asyncpg.Record) -> Source:
     video = None
     # A YouTube Source has its video id from the start; the rest arrives with the download.
@@ -121,7 +125,7 @@ def _source(row: asyncpg.Record) -> Source:
         error=row["error"],
         created_at=row["created_at"],
         video=video,
-        speakers=Speakers(hosts=list(row["hosts"]), guests=list(row["guests"])),
+        speakers=_speakers(row),
     )
 
 
@@ -219,7 +223,7 @@ async def get_cited_sources(
             kind=row["kind"],
             channel=row["channel"],
             video_id=row["video_id"],
-            speakers=Speakers(hosts=list(row["hosts"]), guests=list(row["guests"])),
+            speakers=_speakers(row),
         )
         for row in rows
     }
@@ -304,7 +308,7 @@ async def run_ingestion(
     embedder: Embedder,
     index: ChunkIndex,
     youtube: YouTubeResolver,
-    speakers: SpeakerExtractor,
+    speaker_extractor: SpeakerExtractor,
     media_dir: Path,
     kept_audio_dir: Path | None = None,
     license_policy: LicensePolicy = "warn",
@@ -351,7 +355,7 @@ async def run_ingestion(
                 )
                 media_path = audio.path
                 stage = "transcribing"
-                await _name_speakers(pool, source_id, audio.metadata, speakers)
+                await _name_speakers(pool, source_id, audio.metadata, speaker_extractor)
             else:
                 media_path = Path(row["media_path"])
 
@@ -462,8 +466,11 @@ async def _name_speakers(
     leaves the Source without names; it never fails the ingestion."""
     try:
         speakers = await extractor.extract(video.title, video.description)
+    except SpeakerExtractionError as exc:  # expected: no API key, rate limit...
+        log.warning("no speaker names for Source %s: %s", source_id, exc)
+        return
     except Exception:
-        log.warning("could not extract speaker names for Source %s", source_id, exc_info=True)
+        log.exception("speaker name extraction crashed for Source %s", source_id)
         return
     await pool.execute(
         "UPDATE sources SET hosts = $2, guests = $3 WHERE id = $1",
