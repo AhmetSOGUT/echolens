@@ -12,10 +12,12 @@ from typing import Literal
 import anyio
 import anyio.to_thread
 import asyncpg
+from asyncpg.pool import PoolConnectionProxy
 
 from echolens.chunk_index import ChunkIndex
 from echolens.chunking import chunk_transcript
 from echolens.embedding import Embedder, EmbeddingError
+from echolens.licensing import LicensePolicy, LicenseRejected, check_license
 from echolens.sources import SourceKind, VideoMetadata
 from echolens.transcription import (
     Transcriber,
@@ -289,13 +291,15 @@ async def run_ingestion(
     youtube: YouTubeResolver,
     media_dir: Path,
     kept_audio_dir: Path | None = None,
+    license_policy: LicensePolicy = "warn",
 ) -> None:
     """Download a queued job's media if it was added by URL, transcribe it, store its
     Transcript Segments, then chunk and index them for retrieval.
 
     The job always ends `ready` or `failed`. Once transcribed, its media file is deleted,
     or moved into `kept_audio_dir` (named by the Source's id) when that is given. A failed
-    job keeps its media for a retry.
+    job keeps its media for a retry. A video the license policy refuses fails before its
+    audio is downloaded.
     """
     # Claim the job: only a queued job moves on, so a duplicate run is a no-op.
     row = await pool.fetchrow(
@@ -320,7 +324,13 @@ async def run_ingestion(
         else:
             if row["media_path"] is None:
                 media_path = await _download(
-                    pool, job_id, source_id, row["source_url"], youtube=youtube, media_dir=media_dir
+                    pool,
+                    job_id,
+                    source_id,
+                    row["source_url"],
+                    youtube=youtube,
+                    media_dir=media_dir,
+                    license_policy=license_policy,
                 )
                 stage = "transcribing"
             else:
@@ -363,7 +373,7 @@ async def run_ingestion(
             "WHERE id = $1",
             job_id,
         )
-    except (VideoUnavailable, TranscriptionError, EmbeddingError) as exc:
+    except (VideoUnavailable, LicenseRejected, TranscriptionError, EmbeddingError) as exc:
         await fail_job(pool, job_id, str(exc))
     except asyncio.CancelledError:
         # arq cancels jobs on timeout or shutdown; record it before letting the cancel through.
@@ -390,31 +400,30 @@ async def _download(
     *,
     youtube: YouTubeResolver,
     media_dir: Path,
+    license_policy: LicensePolicy,
 ) -> Path:
     """Download a YouTube Source's audio, record its video metadata and hand the job on to
-    transcription. Returns the audio's path."""
+    transcription. Returns the audio's path.
+
+    Raises LicenseRejected, with the video's metadata recorded, when the license policy
+    refuses the video."""
     video_id = parse_video_id(source_url)
     if video_id is None:
         raise VideoUnavailable("That is not a YouTube video URL.")
     await anyio.Path(media_dir).mkdir(parents=True, exist_ok=True)
-    audio = await youtube.download_audio(video_id, media_dir / str(source_id))
-    video = audio.metadata
+    try:
+        audio = await youtube.download_audio(
+            video_id,
+            media_dir / str(source_id),
+            check=lambda video: check_license(video, license_policy),
+        )
+    except LicenseRejected as exc:
+        async with pool.acquire() as conn:
+            await _record_video(conn, source_id, exc.video)
+        raise
     try:
         async with pool.acquire() as conn, conn.transaction():
-            await conn.execute(
-                "UPDATE sources SET title = $2, video_id = $3, url = $4, channel = $5, "
-                "description = $6, published_on = $7, duration_seconds = $8, license = $9 "
-                "WHERE id = $1",
-                source_id,
-                video.title,
-                video.video_id,
-                video.url,
-                video.channel,
-                video.description,
-                video.published_on,
-                video.duration_seconds,
-                video.license,
-            )
+            await _record_video(conn, source_id, audio.metadata)
             await conn.execute(
                 "UPDATE ingestion_jobs SET status = 'transcribing', media_path = $2, "
                 "updated_at = now() WHERE id = $1",
@@ -425,3 +434,22 @@ async def _download(
         await anyio.Path(audio.path).unlink(missing_ok=True)
         raise
     return audio.path
+
+
+async def _record_video(
+    conn: "PoolConnectionProxy[asyncpg.Record]", source_id: uuid.UUID, video: VideoMetadata
+) -> None:
+    await conn.execute(
+        "UPDATE sources SET title = $2, video_id = $3, url = $4, channel = $5, "
+        "description = $6, published_on = $7, duration_seconds = $8, license = $9 "
+        "WHERE id = $1",
+        source_id,
+        video.title,
+        video.video_id,
+        video.url,
+        video.channel,
+        video.description,
+        video.published_on,
+        video.duration_seconds,
+        video.license,
+    )

@@ -85,6 +85,11 @@ export function Library() {
                     </a>
                   </p>
                 )}
+                {source.video?.license_warning && source.status !== "failed" && (
+                  <p className="mt-1 text-sm text-amber-700 dark:text-amber-500" role="note">
+                    {source.video.license_warning}
+                  </p>
+                )}
                 {source.error && <p className="mt-1 text-sm text-red-600">{source.error}</p>}
               </div>
               <div className="flex shrink-0 items-center gap-2">

@@ -22,7 +22,7 @@ from echolens import db
 from echolens.api import create_app
 from echolens.config import Settings
 from echolens.worker import build_worker
-from echolens.youtube import DownloadedAudio, Playlist, VideoUnavailable
+from echolens.youtube import DownloadedAudio, Playlist, VideoCheck, VideoUnavailable
 from tests.fakes import (
     SEARCH_TALK,
     FakeEmbedder,
@@ -49,11 +49,13 @@ class E2EYouTubeResolver(FakeYouTubeResolver):
         super().__init__(playlists={PLAYLIST_ID: PLAYLIST}, titles=TITLES)
         self.flaky_failed = False
 
-    async def download_audio(self, video_id: str, destination: Path) -> DownloadedAudio:
+    async def download_audio(
+        self, video_id: str, destination: Path, *, check: VideoCheck | None = None
+    ) -> DownloadedAudio:
         if video_id == FLAKY_VIDEO_ID and not self.flaky_failed:
             self.flaky_failed = True
             raise VideoUnavailable("The download timed out.")
-        return await super().download_audio(video_id, destination)
+        return await super().download_audio(video_id, destination, check=check)
 
 
 def _e2e_settings() -> Settings:

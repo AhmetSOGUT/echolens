@@ -13,7 +13,15 @@ import anyio
 from echolens.generation import CitableChunk, GeneratedAnswer
 from echolens.sources import VideoMetadata
 from echolens.transcription import Transcript, TranscriptionError, TranscriptSegment
-from echolens.youtube import DownloadedAudio, Playlist, PlaylistUnavailable, watch_url
+from echolens.youtube import (
+    DownloadedAudio,
+    Playlist,
+    PlaylistUnavailable,
+    VideoCheck,
+    watch_url,
+)
+
+CC_BY = "Creative Commons Attribution license (reuse allowed)"
 
 # A three-minute talk, one sentence every 15 seconds.
 _SENTENCES = [
@@ -76,8 +84,8 @@ class FakeTranscriber:
 
 class FakeYouTubeResolver:
     """Stand-in for yt-dlp: "downloads" a few bytes of audio for any video id and describes
-    every video the same way, lists the given playlists, or raises a given error (e.g.
-    VideoUnavailable, PlaylistUnavailable)."""
+    every video the same way (bar the given titles and licenses), lists the given playlists,
+    or raises a given error (e.g. VideoUnavailable, PlaylistUnavailable)."""
 
     def __init__(
         self,
@@ -85,11 +93,17 @@ class FakeYouTubeResolver:
         error: BaseException | None = None,
         playlists: dict[str, Playlist] | None = None,
         titles: dict[str, str] | None = None,
+        license: str | None = CC_BY,
+        licenses: dict[str, str | None] | None = None,
     ) -> None:
         self.error = error
         self.playlists = playlists or {}
         self.titles = titles or {}  # per video id; others are "Search engines, explained"
+        # Per video id; others have `license`. None: YouTube reports none (standard license).
+        self.licenses = licenses or {}
+        self.license = license
         self.calls: list[str] = []
+        self.downloaded: list[str] = []  # the videos whose audio it "downloaded"
 
     async def list_playlist(self, playlist_id: str) -> Playlist:
         if self.error:
@@ -98,25 +112,28 @@ class FakeYouTubeResolver:
             raise PlaylistUnavailable("This playlist could not be read.")
         return self.playlists[playlist_id]
 
-    async def download_audio(self, video_id: str, destination: Path) -> DownloadedAudio:
+    async def download_audio(
+        self, video_id: str, destination: Path, *, check: VideoCheck | None = None
+    ) -> DownloadedAudio:
         self.calls.append(video_id)
         if self.error:
             raise self.error
+        metadata = VideoMetadata(
+            video_id=video_id,
+            url=watch_url(video_id),
+            title=self.titles.get(video_id, "Search engines, explained"),
+            channel="The Search Show",
+            description="A conversation about how search works.",
+            published_on=date(2024, 3, 15),
+            duration_seconds=180.0,
+            license=self.licenses.get(video_id, self.license),
+        )
+        if check is not None:
+            check(metadata)
         path = destination.with_name(f"{destination.name}.webm")
         path.write_bytes(b"fake-opus-audio")
-        return DownloadedAudio(
-            path=path,
-            metadata=VideoMetadata(
-                video_id=video_id,
-                url=watch_url(video_id),
-                title=self.titles.get(video_id, "Search engines, explained"),
-                channel="The Search Show",
-                description="A conversation about how search works.",
-                published_on=date(2024, 3, 15),
-                duration_seconds=180.0,
-                license="Creative Commons Attribution license (reuse allowed)",
-            ),
-        )
+        self.downloaded.append(video_id)
+        return DownloadedAudio(path=path, metadata=metadata)
 
 
 class FakeEmbedder:

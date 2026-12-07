@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from echolens.licensing import LicenseRejected
+from echolens.sources import VideoMetadata
 from echolens.youtube import PlaylistUnavailable, VideoUnavailable, YtDlpResolver
 
 pytestmark = pytest.mark.contract
@@ -54,6 +56,22 @@ async def test_a_video_longer_than_the_limit_is_rejected_before_downloading(
             SHORT_VIDEO_ID, tmp_path / "source"
         )
 
+    assert _files_in(tmp_path) == []
+
+
+async def test_a_check_that_raises_stops_the_download_before_it_starts(
+    tmp_path: Path,
+) -> None:
+    seen: list[VideoMetadata] = []
+
+    def refuse(video: VideoMetadata) -> None:
+        seen.append(video)
+        raise LicenseRejected(video)
+
+    with pytest.raises(LicenseRejected):
+        await YtDlpResolver().download_audio(SHORT_VIDEO_ID, tmp_path / "source", check=refuse)
+
+    assert [video.title for video in seen] == ["Me at the zoo"]
     assert _files_in(tmp_path) == []
 
 

@@ -24,6 +24,8 @@ For YouTube videos, the background worker downloads only the audio (with [yt-dlp
 
 Multi-hour recordings work with any transcription provider. Audio over the provider's upload limit (25 MB on Groq's free tier) is re-encoded into small mono Opus parts and transcribed part by part, and the Timestamps stay on the recording's own timeline. Audio is deleted once transcribed; set `ECHOLENS_KEEP_AUDIO=true` to keep it in the data directory's `audio/` folder, named by Source id, for re-transcribing later.
 
+Each video's license is checked when it is ingested (YouTube sets licenses per video, not per channel). By default (`ECHOLENS_LICENSE_POLICY=warn`) every video is ingested, and one that isn't Creative Commons shows a warning in the library. With `ECHOLENS_LICENSE_POLICY=cc-only`, as on the public demo, such videos are refused before anything is downloaded.
+
 > **Downloading content is your responsibility.** You run EchoLens and decide what it downloads. Respect YouTube's Terms of Service and each video's license and copyright.
 
 By default, transcription runs locally with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (the model is downloaded on first use). To use Groq's free Whisper API instead, copy `.env.example` to `.env` and set `ECHOLENS_TRANSCRIBER=groq` and `ECHOLENS_GROQ_API_KEY`.
