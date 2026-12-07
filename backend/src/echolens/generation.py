@@ -6,13 +6,18 @@ from typing import Protocol
 
 @dataclass(frozen=True)
 class CitableChunk:
-    """A retrieved chunk as the generator sees it. `number` is its Citation marker: [number]."""
+    """A retrieved chunk as the generator sees it. `number` is its Citation marker: [number].
+
+    Transcripts don't say who is speaking; `hosts` and `guests` are who the Source's metadata
+    says appears in it (empty when unknown), so "who said that?" can be answered."""
 
     number: int
     source_title: str
     start_seconds: float
     end_seconds: float
     text: str
+    hosts: tuple[str, ...] = ()
+    guests: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

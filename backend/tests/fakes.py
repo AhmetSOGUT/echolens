@@ -12,6 +12,7 @@ import anyio
 
 from echolens.generation import CitableChunk, GeneratedAnswer
 from echolens.sources import VideoMetadata
+from echolens.speakers import Speakers
 from echolens.transcription import Transcript, TranscriptionError, TranscriptSegment
 from echolens.youtube import (
     DownloadedAudio,
@@ -134,6 +135,24 @@ class FakeYouTubeResolver:
         path.write_bytes(b"fake-opus-audio")
         self.downloaded.append(video_id)
         return DownloadedAudio(path=path, metadata=metadata)
+
+
+class FakeSpeakerExtractor:
+    """Stand-in for the LLM that names a recording's speakers: returns the given names, or
+    raises a given error (e.g. SpeakerExtractionError)."""
+
+    def __init__(
+        self, speakers: Speakers | None = None, *, error: BaseException | None = None
+    ) -> None:
+        self.speakers = speakers or Speakers()
+        self.error = error
+        self.calls: list[tuple[str, str]] = []  # (title, description)
+
+    async def extract(self, title: str, description: str) -> Speakers:
+        self.calls.append((title, description))
+        if self.error:
+            raise self.error
+        return self.speakers
 
 
 class FakeEmbedder:
