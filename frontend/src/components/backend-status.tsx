@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+import { API_URL } from "@/lib/api";
+
 const POLL_INTERVAL_MS = 5000;
 
 type Readiness = {

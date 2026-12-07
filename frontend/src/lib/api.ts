@@ -1,0 +1,64 @@
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+
+export type JobStatus = "queued" | "transcribing" | "ready" | "failed";
+
+export type Source = {
+  id: string;
+  kind: "upload";
+  title: string;
+  language: string | null;
+  status: JobStatus;
+  error: string | null;
+  created_at: string;
+};
+
+export type Segment = {
+  start_seconds: number;
+  end_seconds: number;
+  text: string;
+};
+
+export type Transcript = {
+  source_id: string;
+  language: string | null;
+  segments: Segment[];
+};
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_URL}${path}`, { cache: "no-store", ...init });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { detail?: string } | null;
+    throw new ApiError(response.status, body?.detail ?? `Request failed (${response.status})`);
+  }
+  return (await response.json()) as T;
+}
+
+export const api = {
+  listSources: () => request<Source[]>("/sources"),
+  getSource: (id: string) => request<Source>(`/sources/${id}`),
+  getTranscript: (id: string) => request<Transcript>(`/sources/${id}/transcript`),
+  uploadSource: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<{ source: Source }>("/sources", { method: "POST", body: form });
+  },
+};
+
+export function formatTimestamp(totalSeconds: number): string {
+  const seconds = Math.floor(totalSeconds);
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  const mm = String(m).padStart(h > 0 ? 2 : 1, "0");
+  const ss = String(s).padStart(2, "0");
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}

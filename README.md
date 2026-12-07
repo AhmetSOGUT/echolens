@@ -16,7 +16,9 @@ cd echolens
 docker compose up --build
 ```
 
-Then open <http://localhost:3000>. The page shows whether the backend and its dependencies (PostgreSQL, Qdrant, Redis) are ready.
+Then open <http://localhost:3000>, upload an audio or video file, and watch it move through `queued → transcribing → ready`. Open it to read the timestamped transcript.
+
+By default, transcription runs locally with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (the model is downloaded on first use). To use Groq's free Whisper API instead, copy `.env.example` to `.env` and set `ECHOLENS_TRANSCRIBER=groq` and `ECHOLENS_GROQ_API_KEY`.
 
 | Service | URL |
 |---|---|
@@ -33,9 +35,11 @@ docker compose up -d postgres qdrant redis
 # Backend
 cd backend
 uv sync
-uv run pytest            # tests (run against the services above)
+uv run pytest              # tests (run against the services above)
+uv run pytest -m contract  # opt-in: real transcription providers (downloads a model / uses a Groq key)
 uv run ruff check . && uv run mypy
 uv run uvicorn echolens.api:create_app --factory --reload
+# The ingestion worker runs in Docker (`docker compose up worker`): arq's signal handling needs Linux.
 
 # Frontend
 cd frontend
