@@ -12,7 +12,8 @@ export type Video = {
   description: string;
   published_on: string | null;
   duration_seconds: number | null;
-  license: string;
+  /** As YouTube reports it; null when it reports none (usually the standard license). */
+  license: string | null;
 };
 
 export type Source = {

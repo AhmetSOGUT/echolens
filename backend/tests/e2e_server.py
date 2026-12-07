@@ -8,6 +8,7 @@ It starts from an empty archive in its own database, Redis database, queue and c
 import asyncio
 import contextlib
 import os
+import shutil
 import tempfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -111,6 +112,7 @@ def create_e2e_app() -> FastAPI:
                 worker.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await worker
+                shutil.rmtree(settings.data_dir, ignore_errors=True)
 
     app.router.lifespan_context = lifespan
     return app

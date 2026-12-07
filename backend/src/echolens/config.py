@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")
     queue_name: str = "echolens:ingestion"
     max_upload_bytes: int = 2 * 1024**3
+    max_video_seconds: float = 4 * 60 * 60  # longer YouTube videos are rejected
 
     # Transcription
     transcriber: Literal["faster-whisper", "groq"] = "faster-whisper"

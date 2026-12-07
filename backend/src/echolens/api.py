@@ -51,7 +51,7 @@ class VideoOut(BaseModel):
     description: str
     published_on: date | None
     duration_seconds: float | None
-    license: str
+    license: str | None
 
 
 class SourceOut(BaseModel):
@@ -172,7 +172,7 @@ def create_app(
 ) -> FastAPI:
     """The EchoLens API. Providers default to the configured ones; tests pass fakes."""
     settings = settings or Settings()
-    youtube_resolver = youtube or YtDlpResolver()
+    youtube_resolver = youtube or YtDlpResolver(max_duration_seconds=settings.max_video_seconds)
     embedder = embedder or build_embedder(settings)
     generator = generator or build_generator(settings)
 
@@ -250,8 +250,8 @@ def create_app(
 
     @app.post("/sources/youtube", status_code=status.HTTP_202_ACCEPTED)
     async def add_youtube_video(request: Request, body: YouTubeIn) -> IngestionStarted:
-        """Add a YouTube video by URL: only its audio is downloaded, then transcribed in the
-        background and deleted."""
+        """Add a YouTube video by URL. Only its audio is downloaded, during this request; it is
+        then transcribed in the background and deleted."""
         return await start_ingestion(request, YouTubeAdapter(body.url, youtube_resolver))
 
     @app.get("/sources")

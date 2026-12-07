@@ -42,7 +42,7 @@ class VideoMetadata:
     description: str
     published_on: date | None
     duration_seconds: float | None
-    license: str
+    license: str | None  # as the platform reports it; None when it reports none
 
 
 @dataclass(frozen=True)
@@ -92,6 +92,21 @@ JOIN LATERAL (
 _JOB_COLUMNS = "id, source_id, status, error, created_at, updated_at"
 
 
+def _video_columns(video: VideoMetadata | None) -> tuple[object, ...]:
+    """The `sources` video columns, in insert order (all NULL for non-video Sources)."""
+    if video is None:
+        return (None,) * 7
+    return (
+        video.video_id,
+        video.url,
+        video.channel,
+        video.description,
+        video.published_on,
+        video.duration_seconds,
+        video.license,
+    )
+
+
 def _source(row: asyncpg.Record) -> Source:
     video = None
     if row["video_id"] is not None:
@@ -135,13 +150,7 @@ async def create_source(
             source_id,
             kind,
             title,
-            video and video.video_id,
-            video and video.url,
-            video and video.channel,
-            video and video.description,
-            video and video.published_on,
-            video and video.duration_seconds,
-            video and video.license,
+            *_video_columns(video),
         )
         job_row = await conn.fetchrow(
             f"INSERT INTO ingestion_jobs (id, source_id, status, media_path) "

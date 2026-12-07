@@ -34,11 +34,22 @@ async def test_downloads_only_the_audio_and_describes_the_video(tmp_path: Path) 
     assert metadata.channel
     assert metadata.published_on is not None and metadata.published_on.year == 2005
     assert metadata.duration_seconds == pytest.approx(19, abs=1)
-    assert metadata.license
+    assert metadata.license is None  # a standard-license video reports no license
 
 
 async def test_a_missing_video_is_unavailable_and_leaves_nothing_behind(tmp_path: Path) -> None:
     with pytest.raises(VideoUnavailable):
         await YtDlpResolver().download_audio("aaaaaaaaaaa", tmp_path / "source")
+
+    assert _files_in(tmp_path) == []
+
+
+async def test_a_video_longer_than_the_limit_is_rejected_before_downloading(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(VideoUnavailable, match="longer than"):
+        await YtDlpResolver(max_duration_seconds=10).download_audio(
+            SHORT_VIDEO_ID, tmp_path / "source"
+        )
 
     assert _files_in(tmp_path) == []

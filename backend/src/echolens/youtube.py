@@ -17,11 +17,10 @@ import anyio
 import anyio.to_thread
 
 from echolens.ingestion import VideoMetadata
+from echolens.transcription import format_timestamp
 from echolens.uploads import FetchedMedia, SourceRejected
 
 log = logging.getLogger(__name__)
-
-STANDARD_LICENSE = "Standard YouTube License"
 
 _VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 _YOUTUBE_HOSTS = frozenset({"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"})
@@ -98,7 +97,13 @@ class YouTubeAdapter:
 
 
 class YtDlpResolver:
-    """Downloads with yt-dlp: the best audio-only stream, never the video."""
+    """Downloads with yt-dlp: the best audio-only stream, never the video.
+
+    Videos longer than `max_duration_seconds` are rejected before anything is downloaded.
+    """
+
+    def __init__(self, *, max_duration_seconds: float | None = None) -> None:
+        self._max_duration_seconds = max_duration_seconds
 
     async def download_audio(self, video_id: str, destination: Path) -> DownloadedAudio:
         return await anyio.to_thread.run_sync(self._download, video_id, destination)
@@ -117,10 +122,10 @@ class YtDlpResolver:
         try:
             with yt_dlp.YoutubeDL(options) as ydl:
                 info = ydl.extract_info(watch_url(video_id), download=False)
-                if info.get("is_live"):
-                    raise VideoUnavailable("Live streams can't be added; try again once it ends.")
+                self._check_downloadable(info)
                 info = ydl.process_ie_result(info, download=True)
-        except yt_dlp.utils.DownloadError as exc:
+                path = Path(info["requested_downloads"][0]["filepath"])
+        except (yt_dlp.utils.YoutubeDLError, KeyError, IndexError) as exc:
             _remove_partial_downloads(destination)
             log.warning("yt-dlp could not download %s: %s", video_id, exc)
             raise VideoUnavailable(
@@ -130,9 +135,18 @@ class YtDlpResolver:
         except BaseException:
             _remove_partial_downloads(destination)
             raise
-        return DownloadedAudio(
-            path=Path(info["requested_downloads"][0]["filepath"]), metadata=_metadata(info)
-        )
+        return DownloadedAudio(path=path, metadata=_metadata(info))
+
+    def _check_downloadable(self, info: dict[str, Any]) -> None:
+        if info.get("is_live") or info.get("live_status") in {"is_live", "is_upcoming"}:
+            raise VideoUnavailable("Live streams and premieres can't be added until they end.")
+        duration = info.get("duration")
+        limit = self._max_duration_seconds
+        if limit is not None and duration and duration > limit:
+            raise VideoUnavailable(
+                f"This video is longer than the {format_timestamp(limit)} limit "
+                "(ECHOLENS_MAX_VIDEO_SECONDS)."
+            )
 
 
 def _metadata(info: dict[str, Any]) -> VideoMetadata:
@@ -145,7 +159,8 @@ def _metadata(info: dict[str, Any]) -> VideoMetadata:
         description=info.get("description") or "",
         published_on=datetime.strptime(upload_date, "%Y%m%d").date() if upload_date else None,
         duration_seconds=float(info["duration"]) if info.get("duration") else None,
-        license=info.get("license") or STANDARD_LICENSE,
+        # yt-dlp reports a license only when YouTube shows one (e.g. Creative Commons).
+        license=info.get("license") or None,
     )
 
 
