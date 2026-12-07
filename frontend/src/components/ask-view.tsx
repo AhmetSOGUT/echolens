@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Fragment, useState } from "react";
 
-import { api, formatTimestamp, momentHref, type Answer } from "@/lib/api";
+import { api, formatTimestamp, timestampHref, type Answer } from "@/lib/api";
 
 /** Render the answer's [n] markers as links to their Citations. */
 function AnswerText({ text }: { text: string }) {
@@ -102,7 +102,7 @@ export function AskView() {
                         {c.source_title}
                       </span>
                       <Link
-                        href={momentHref(c.source_id, c.start_seconds)}
+                        href={timestampHref(c.source_id, c.start_seconds)}
                         className="font-mono text-sky-700 hover:underline dark:text-sky-400"
                       >
                         {formatTimestamp(c.start_seconds)}–{formatTimestamp(c.end_seconds)}

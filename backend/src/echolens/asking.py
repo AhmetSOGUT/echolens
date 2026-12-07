@@ -6,9 +6,9 @@ from dataclasses import dataclass
 import asyncpg
 
 from echolens import ingestion
-from echolens.chunk_index import ChunkHit, ChunkIndex
+from echolens.chunk_index import ChunkIndex, ScoredChunk
 from echolens.embedding import Embedder
-from echolens.generation import AnswerGenerator, Passage
+from echolens.generation import AnswerGenerator, CitableChunk
 
 NOT_FOUND = "I couldn't find an answer to that in the archive."
 
@@ -33,7 +33,7 @@ class Answer:
     citations: list[Citation]
 
 
-_NOT_FOUND = Answer(found=False, text=NOT_FOUND, citations=[])
+_NOT_FOUND_ANSWER = Answer(found=False, text=NOT_FOUND, citations=[])
 
 
 async def ask(
@@ -52,36 +52,36 @@ async def ask(
     hits = [h for h in hits if h.score >= min_score]
     titles = await ingestion.get_titles(pool, {h.source_id for h in hits})
     # A Source deleted after indexing has no title; its chunks are no longer evidence.
-    retrieved: dict[int, tuple[ChunkHit, str]] = {
+    retrieved: dict[int, tuple[ScoredChunk, str]] = {
         number: (hit, titles[hit.source_id])
         for number, hit in enumerate((h for h in hits if h.source_id in titles), start=1)
     }
     if not retrieved:
-        return _NOT_FOUND
+        return _NOT_FOUND_ANSWER
 
     generated = await generator.answer(
         question,
         [
-            Passage(number, title, hit.start_seconds, hit.end_seconds, hit.text)
+            CitableChunk(number, title, hit.start_seconds, hit.end_seconds, hit.text)
             for number, (hit, title) in retrieved.items()
         ],
     )
     if not generated.found:
-        return _NOT_FOUND
+        return _NOT_FOUND_ANSWER
     return Answer(
         found=True,
         text=generated.text,
-        citations=[
-            Citation(
-                number=number,
-                source_id=hit.source_id,
-                source_title=title,
-                start_seconds=hit.start_seconds,
-                end_seconds=hit.end_seconds,
-                quote=hit.text,
-                score=hit.score,
-            )
-            for number in generated.cited
-            for hit, title in [retrieved[number]]
-        ],
+        citations=[_citation(number, *retrieved[number]) for number in generated.cited],
+    )
+
+
+def _citation(number: int, chunk: ScoredChunk, source_title: str) -> Citation:
+    return Citation(
+        number=number,
+        source_id=chunk.source_id,
+        source_title=source_title,
+        start_seconds=chunk.start_seconds,
+        end_seconds=chunk.end_seconds,
+        quote=chunk.text,
+        score=chunk.score,
     )

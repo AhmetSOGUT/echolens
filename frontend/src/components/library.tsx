@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { api, type JobStatus, type Source } from "@/lib/api";
+import { api, IN_PROGRESS, type JobStatus, type Source } from "@/lib/api";
 
 const POLL_INTERVAL_MS = 2000;
 
@@ -15,8 +15,7 @@ const STATUS_STYLES: Record<JobStatus, string> = {
   failed: "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300",
 };
 
-const isInProgress = (s: Source) =>
-  s.status === "queued" || s.status === "transcribing" || s.status === "indexing";
+const isInProgress = (s: Source) => IN_PROGRESS.has(s.status);
 
 export function Library() {
   const [sources, setSources] = useState<Source[] | null>(null);

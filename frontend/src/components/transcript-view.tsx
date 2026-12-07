@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
-import { api, formatTimestamp, type Source, type Transcript } from "@/lib/api";
+import { api, formatTimestamp, segmentAnchor, type Source, type Transcript } from "@/lib/api";
 
 type State =
   | { kind: "loading" }
@@ -57,7 +57,7 @@ export function TranscriptView({ sourceId }: { sourceId: string }) {
             {state.transcript.segments.map((segment, i) => (
               <li
                 key={i}
-                id={`t-${Math.floor(segment.start_seconds)}`}
+                id={segmentAnchor(segment.start_seconds)}
                 className="-mx-3 flex gap-4 rounded-md px-3 py-1 target:bg-amber-100 dark:target:bg-amber-950"
               >
                 <span className="w-32 shrink-0 pt-0.5 text-right font-mono text-sm text-sky-700 dark:text-sky-400">

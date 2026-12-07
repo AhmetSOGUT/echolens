@@ -75,9 +75,17 @@ export const api = {
     }),
 };
 
-/** The transcript page anchor for the segment starting at `seconds`. */
-export function momentHref(sourceId: string, seconds: number): string {
-  return `/sources/${sourceId}#t-${Math.floor(seconds)}`;
+/** Job statuses of a Source that is still being ingested. */
+export const IN_PROGRESS: ReadonlySet<JobStatus> = new Set(["queued", "transcribing", "indexing"]);
+
+/** The id of the transcript segment that starts at `seconds`. */
+export function segmentAnchor(seconds: number): string {
+  return `t-${Math.floor(seconds)}`;
+}
+
+/** A link to the transcript, scrolled to the segment that starts at `seconds`. */
+export function timestampHref(sourceId: string, seconds: number): string {
+  return `/sources/${sourceId}#${segmentAnchor(seconds)}`;
 }
 
 export function formatTimestamp(totalSeconds: number): string {

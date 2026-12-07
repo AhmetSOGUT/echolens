@@ -27,8 +27,9 @@ JobStatus = Literal["queued", "transcribing", "indexing", "ready", "failed"]
 SourceKind = Literal["upload"]
 
 QUEUE_FAILED = "Could not queue the recording for transcription. Please try again."
-# The stage a job is in names its failure: "Transcription failed unexpectedly." etc.
-_STAGES: dict[str, str] = {"transcribing": "Transcription", "indexing": "Indexing"}
+# The job status of each pipeline stage, and the name its failures use
+# ("Transcription failed unexpectedly.", "Indexing was interrupted." ...).
+_STAGE_NAMES: dict[JobStatus, str] = {"transcribing": "Transcription", "indexing": "Indexing"}
 
 
 @dataclass(frozen=True)
@@ -133,12 +134,12 @@ async def fail_job(pool: asyncpg.Pool, job_id: uuid.UUID, error: str) -> None:
 async def fail_interrupted_jobs(pool: asyncpg.Pool) -> int:
     """Fail jobs a dead worker left mid-way. Call only when no other worker runs."""
     rows = await pool.fetch(
-        "SELECT id, status FROM ingestion_jobs WHERE status IN ('transcribing', 'indexing') "
-        "ORDER BY created_at"
+        "SELECT id, status FROM ingestion_jobs WHERE status = ANY($1::text[]) ORDER BY created_at",
+        list(_STAGE_NAMES),
     )
     for row in rows:
-        stage = _STAGES[row["status"]]
-        await fail_job(pool, row["id"], f"{stage} was interrupted by a worker restart.")
+        stage_name = _STAGE_NAMES[row["status"]]
+        await fail_job(pool, row["id"], f"{stage_name} was interrupted by a worker restart.")
     return len(rows)
 
 
@@ -167,7 +168,7 @@ async def run_ingestion(
     source_id: uuid.UUID = row["source_id"]
     media_path = Path(row["media_path"])
 
-    stage = "Transcription"
+    stage: JobStatus = "transcribing"
     try:
         transcript = await transcriber.transcribe(media_path)
         async with pool.acquire() as conn, conn.transaction():
@@ -190,7 +191,7 @@ async def run_ingestion(
             )
         await anyio.Path(media_path).unlink(missing_ok=True)
 
-        stage = "Indexing"
+        stage = "indexing"
         chunks = chunk_transcript(transcript.segments)
         vectors = await embedder.embed_documents([c.text for c in chunks]) if chunks else []
         await index.replace_source(source_id, chunks, vectors)
@@ -203,8 +204,8 @@ async def run_ingestion(
         await fail_job(pool, job_id, str(exc))
     except asyncio.CancelledError:
         # arq cancels jobs on timeout or shutdown; record it before letting the cancel through.
-        await asyncio.shield(fail_job(pool, job_id, f"{stage} was interrupted."))
+        await asyncio.shield(fail_job(pool, job_id, f"{_STAGE_NAMES[stage]} was interrupted."))
         raise
     except Exception:
-        log.exception("ingestion crashed for job %s during %s", job_id, stage.lower())
-        await fail_job(pool, job_id, f"{stage} failed unexpectedly.")
+        log.exception("ingestion crashed for job %s while %s", job_id, stage)
+        await fail_job(pool, job_id, f"{_STAGE_NAMES[stage]} failed unexpectedly.")

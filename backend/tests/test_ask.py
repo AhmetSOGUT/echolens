@@ -27,7 +27,6 @@ TALK = Transcript(
         TranscriptSegment(i * 15.0, (i + 1) * 15.0, text) for i, text in enumerate(SENTENCES)
     ],
 )
-QDRANT_SENTENCE_START, QDRANT_SENTENCE_END = 135.0, 150.0
 
 
 async def _ingest_talk(client: httpx.AsyncClient, run_worker: WorkerRunner) -> str:
@@ -55,10 +54,8 @@ async def test_asking_returns_an_answer_with_timestamped_citations(
     assert citation["source_id"] == source_id
     assert citation["source_title"] == "search-talk.mp3"
     assert "Qdrant keeps those embeddings in collections." in citation["quote"]
-    # The cited chunk spans the moment the sentence was said, on segment boundaries.
-    assert citation["start_seconds"] <= QDRANT_SENTENCE_START
-    assert citation["end_seconds"] >= QDRANT_SENTENCE_END
-    assert citation["start_seconds"] % 15 == 0 and citation["end_seconds"] % 15 == 0
+    # The cited chunk: three 15-second segments around the sentence, on segment boundaries.
+    assert (citation["start_seconds"], citation["end_seconds"]) == (120.0, 165.0)
     assert citation["score"] > 0
 
 
@@ -136,11 +133,6 @@ async def test_generation_failures_are_reported_as_unavailable(
     assert response.json()["detail"] == "Groq's rate limit was reached."
 
 
-class FailingEmbedder(FakeEmbedder):
-    async def embed_documents(self, texts: object) -> list[list[float]]:
-        raise EmbeddingError("The embedding model could not be loaded.")
-
-
 async def test_indexing_failures_end_the_job_as_failed_with_a_readable_error(
     client: httpx.AsyncClient, run_worker: WorkerRunner
 ) -> None:
@@ -148,7 +140,10 @@ async def test_indexing_failures_end_the_job_as_failed_with_a_readable_error(
         await client.post("/sources", files={"file": ("talk.mp3", b"ID3", "audio/mpeg")})
     ).json()
 
-    await run_worker(FakeTranscriber(transcript=TALK), embedder=FailingEmbedder())
+    await run_worker(
+        FakeTranscriber(transcript=TALK),
+        embedder=FakeEmbedder(error=EmbeddingError("The embedding model could not be loaded.")),
+    )
 
     job = (await client.get(f"/jobs/{started['job']['id']}")).json()
     assert job["status"] == "failed"

@@ -16,7 +16,7 @@ from echolens import db
 from echolens.api import create_app
 from echolens.config import Settings
 from echolens.embedding import Embedder
-from echolens.generation import AnswerGenerator, GeneratedAnswer, Passage
+from echolens.generation import AnswerGenerator, CitableChunk, GeneratedAnswer
 from echolens.readiness import check_dependencies
 from echolens.transcription import Transcriber, Transcript, TranscriptSegment
 from echolens.worker import build_worker
@@ -176,6 +176,9 @@ class FakeEmbedder:
 
     DIMENSION = 4096
 
+    def __init__(self, *, error: Exception | None = None) -> None:
+        self.error = error
+
     def _vector(self, text: str) -> list[float]:
         vector = [0.0] * self.DIMENSION
         for word in re.findall(r"\w+", text.lower()):
@@ -185,6 +188,8 @@ class FakeEmbedder:
         return [v / norm for v in vector]
 
     async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        if self.error:
+            raise self.error
         return [self._vector(t) for t in texts]
 
     async def embed_query(self, text: str) -> list[float]:
@@ -198,9 +203,9 @@ class FakeGenerator:
     def __init__(self, *, found: bool = True, error: Exception | None = None) -> None:
         self.found = found
         self.error = error
-        self.calls: list[tuple[str, list[Passage]]] = []
+        self.calls: list[tuple[str, list[CitableChunk]]] = []
 
-    async def answer(self, question: str, passages: list[Passage]) -> GeneratedAnswer:
+    async def answer(self, question: str, passages: list[CitableChunk]) -> GeneratedAnswer:
         self.calls.append((question, passages))
         if self.error:
             raise self.error

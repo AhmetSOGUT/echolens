@@ -6,7 +6,7 @@ from typing import Any
 
 import httpx
 
-from echolens.generation import GeneratedAnswer, GenerationError, Passage
+from echolens.generation import CitableChunk, GeneratedAnswer, GenerationError
 from echolens.transcription import format_timestamp
 
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
@@ -27,7 +27,7 @@ Reply with a JSON object only:
 _MARKER = re.compile(r"\[(\d+)\]")
 
 
-def _user_prompt(question: str, passages: list[Passage]) -> str:
+def _user_prompt(question: str, passages: list[CitableChunk]) -> str:
     blocks = [
         f"[{p.number}] {p.source_title} "
         f"({format_timestamp(p.start_seconds)}-{format_timestamp(p.end_seconds)})\n{p.text}"
@@ -36,7 +36,7 @@ def _user_prompt(question: str, passages: list[Passage]) -> str:
     return "Passages:\n\n" + "\n\n".join(blocks) + f"\n\nQuestion: {question}"
 
 
-def parse_answer(content: str, passages: list[Passage]) -> GeneratedAnswer:
+def parse_answer(content: str, passages: list[CitableChunk]) -> GeneratedAnswer:
     """Read the model's JSON reply. An answer that cites no real passage counts as not found:
     an uncited claim isn't grounded."""
     try:
@@ -44,12 +44,17 @@ def parse_answer(content: str, passages: list[Passage]) -> GeneratedAnswer:
     except json.JSONDecodeError as exc:
         raise GenerationError("The language model returned an unreadable answer.") from exc
 
-    text = str(data.get("answer") or "").strip()
+    if not isinstance(data, dict):
+        raise GenerationError("The language model returned an unreadable answer.")
     valid = {p.number for p in passages}
-    claimed = [n for n in data.get("citations") or [] if isinstance(n, int)]
+    # Drop markers that point at no retrieved chunk, so every marker left has a Citation.
+    text = _MARKER.sub(
+        lambda m: m.group(0) if int(m.group(1)) in valid else "", str(data.get("answer") or "")
+    ).strip()
+    claimed = [n for n in data.get("citations") or [] if type(n) is int]
     marked = [int(n) for n in _MARKER.findall(text)]
     cited = [n for n in dict.fromkeys(marked + claimed) if n in valid]
-    if not data.get("found") or not text or not cited:
+    if data.get("found") is not True or not text or not cited:
         return GeneratedAnswer(found=False, text="", cited=[])
     return GeneratedAnswer(found=True, text=text, cited=cited)
 
@@ -60,7 +65,7 @@ class GroqAnswerGenerator:
         self._model = model
         self._timeout = timeout_seconds
 
-    async def answer(self, question: str, passages: list[Passage]) -> GeneratedAnswer:
+    async def answer(self, question: str, passages: list[CitableChunk]) -> GeneratedAnswer:
         if not self._api_key:
             raise GenerationError("Answering needs a Groq API key: set ECHOLENS_GROQ_API_KEY.")
         try:
@@ -85,5 +90,8 @@ class GroqAnswerGenerator:
             raise GenerationError("Groq's rate limit was reached. Try again later.")
         if response.status_code >= 400:
             raise GenerationError(f"Groq could not answer (HTTP {response.status_code}).")
-        body: dict[str, Any] = response.json()
-        return parse_answer(str(body["choices"][0]["message"]["content"]), passages)
+        try:
+            content = response.json()["choices"][0]["message"]["content"]
+        except (ValueError, LookupError, TypeError) as exc:
+            raise GenerationError("Groq returned an unexpected response.") from exc
+        return parse_answer(str(content), passages)

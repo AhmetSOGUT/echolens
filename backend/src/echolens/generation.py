@@ -5,7 +5,7 @@ from typing import Protocol
 
 
 @dataclass(frozen=True)
-class Passage:
+class CitableChunk:
     """A retrieved chunk as the generator sees it. `number` is its Citation marker: [number]."""
 
     number: int
@@ -31,4 +31,4 @@ class GenerationError(Exception):
 class AnswerGenerator(Protocol):
     """Answers only from the given passages, citing them with [number] markers."""
 
-    async def answer(self, question: str, passages: list[Passage]) -> GeneratedAnswer: ...
+    async def answer(self, question: str, passages: list[CitableChunk]) -> GeneratedAnswer: ...

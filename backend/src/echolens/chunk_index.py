@@ -7,13 +7,14 @@ from dataclasses import dataclass
 from qdrant_client import AsyncQdrantClient, models
 
 from echolens.chunking import Chunk
+from echolens.embedding import EmbeddingError
 
 DENSE_VECTOR = "dense"  # named, so hybrid search (#18) can add a sparse vector beside it
 _POINT_NAMESPACE = uuid.UUID("6f1c2a52-7d0e-4f9b-9a51-0e7c3f6d2b11")
 
 
 @dataclass(frozen=True)
-class ChunkHit:
+class ScoredChunk:
     source_id: uuid.UUID
     start_seconds: float
     end_seconds: float
@@ -71,7 +72,7 @@ class ChunkIndex:
             wait=True,
         )
 
-    async def search(self, vector: Sequence[float], *, limit: int) -> list[ChunkHit]:
+    async def search(self, vector: Sequence[float], *, limit: int) -> list[ScoredChunk]:
         """The most similar chunks, best first. Empty until something has been indexed."""
         if not await self._client.collection_exists(self._collection):
             return []
@@ -86,7 +87,7 @@ class ChunkIndex:
         for point in response.points:
             payload = point.payload or {}
             hits.append(
-                ChunkHit(
+                ScoredChunk(
                     source_id=uuid.UUID(payload["source_id"]),
                     start_seconds=float(payload["start_seconds"]),
                     end_seconds=float(payload["end_seconds"]),
@@ -101,6 +102,15 @@ class ChunkIndex:
 
     async def _ensure_collection(self, *, dimension: int) -> None:
         if await self._client.collection_exists(self._collection):
+            info = await self._client.get_collection(self._collection)
+            vectors = info.config.params.vectors
+            existing = vectors.get(DENSE_VECTOR) if isinstance(vectors, dict) else None
+            if existing is not None and existing.size != dimension:
+                raise EmbeddingError(
+                    f"The index holds {existing.size}-dimensional vectors but the embedding "
+                    f"model produces {dimension}. Delete the Qdrant collection "
+                    f"'{self._collection}' and re-ingest to switch models."
+                )
             return
         await self._client.create_collection(
             self._collection,
