@@ -1,4 +1,7 @@
-"""Groq-hosted Whisper (free tier: ~8 h of audio/day, 25 MB per file)."""
+"""Groq-hosted Whisper (free tier: ~8 h of audio/day, 25 MB per file).
+
+Longer recordings reach it in parts: see `echolens.transcription.transcribe_recording`.
+"""
 
 from pathlib import Path
 from typing import Any
@@ -41,18 +44,26 @@ def _language_code(name: str | None) -> str | None:
 
 
 class GroqWhisperTranscriber:
-    def __init__(self, *, api_key: str, model: str, timeout_seconds: float = 600) -> None:
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        model: str,
+        timeout_seconds: float = 600,
+        transport: httpx.AsyncBaseTransport | None = None,  # tests pass a fake Groq
+    ) -> None:
         self._api_key = api_key
         self._model = model
         self._timeout = timeout_seconds
+        self._transport = transport
+        self.max_file_bytes: int | None = MAX_FILE_BYTES
 
     async def transcribe(self, media_path: Path) -> Transcript:
-        path = anyio.Path(media_path)
-        if (await path.stat()).st_size > MAX_FILE_BYTES:
-            raise TranscriptionError("The file is larger than Groq's 25 MB upload limit.")
-        audio = await path.read_bytes()
+        audio = await anyio.Path(media_path).read_bytes()
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
+            async with httpx.AsyncClient(
+                timeout=self._timeout, transport=self._transport
+            ) as client:
                 response = await client.post(
                     API_URL,
                     headers={"Authorization": f"Bearer {self._api_key}"},

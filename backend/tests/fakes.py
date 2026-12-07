@@ -8,9 +8,11 @@ from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 
+import anyio
+
 from echolens.generation import CitableChunk, GeneratedAnswer
 from echolens.sources import VideoMetadata
-from echolens.transcription import Transcript, TranscriptSegment
+from echolens.transcription import Transcript, TranscriptionError, TranscriptSegment
 from echolens.youtube import DownloadedAudio, watch_url
 
 # A three-minute talk, one sentence every 15 seconds.
@@ -37,10 +39,17 @@ SEARCH_TALK = Transcript(
 
 
 class FakeTranscriber:
-    """Deterministic stand-in for Whisper: returns a fixed Transcript, or raises a given error."""
+    """Deterministic stand-in for Whisper: returns a fixed Transcript, or raises a given error.
+
+    With `max_file_bytes` it enforces an upload limit like Groq's, rejecting larger files.
+    """
 
     def __init__(
-        self, transcript: Transcript | None = None, error: BaseException | None = None
+        self,
+        transcript: Transcript | None = None,
+        error: BaseException | None = None,
+        *,
+        max_file_bytes: int | None = None,
     ) -> None:
         self.transcript = transcript or Transcript(
             language="en",
@@ -50,12 +59,18 @@ class FakeTranscriber:
             ],
         )
         self.error = error
+        self.max_file_bytes = max_file_bytes
         self.calls: list[Path] = []
+        self.sizes: list[int] = []  # the size of each file it was given
 
     async def transcribe(self, media_path: Path) -> Transcript:
         self.calls.append(media_path)
+        size = (await anyio.Path(media_path).stat()).st_size
+        self.sizes.append(size)
         if self.error:
             raise self.error
+        if self.max_file_bytes is not None and size > self.max_file_bytes:
+            raise TranscriptionError(f"The file is over the {self.max_file_bytes}-byte limit.")
         return self.transcript
 
 

@@ -433,6 +433,7 @@ source = { editable = "." }
 dependencies = [
     { name = "arq" },
     { name = "asyncpg" },
+    { name = "av" },
     { name = "fastapi" },
     { name = "pydantic-settings" },
     { name = "python-multipart" },
@@ -444,7 +445,6 @@ dependencies = [
 
 [package.optional-dependencies]
 local = [
-    { name = "av" },
     { name = "fastembed" },
     { name = "faster-whisper" },
 ]
@@ -463,7 +463,7 @@ dev = [
 requires-dist = [
     { name = "arq", specifier = ">=0.26" },
     { name = "asyncpg", specifier = ">=0.30" },
-    { name = "av", marker = "extra == 'local'", specifier = ">=11,<16" },
+    { name = "av", specifier = ">=11,<16" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "fastembed", marker = "extra == 'local'", specifier = ">=0.7" },
     { name = "faster-whisper", marker = "extra == 'local'", specifier = ">=1.1" },

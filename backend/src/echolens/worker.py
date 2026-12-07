@@ -29,6 +29,7 @@ async def ingest(ctx: dict[str, Any], job_id: str) -> None:
         index=ctx["index"],
         youtube=ctx["youtube"],
         media_dir=ctx["media_dir"],
+        kept_audio_dir=ctx["kept_audio_dir"],
     )
 
 
@@ -38,8 +39,8 @@ def build_worker(
     """An arq worker for the ingestion queue.
 
     Without `context` (a pool, a transcriber, an embedder and a YouTube resolver), it opens
-    its own database pool and builds the configured providers. The chunk index and the media
-    directory always come from `settings`.
+    its own database pool and builds the configured providers. The chunk index, the media
+    directory and the keep-audio setting always come from `settings`.
     """
     owns_resources = context is None
 
@@ -51,6 +52,7 @@ def build_worker(
             ctx["embedder"] = build_embedder(settings)
             ctx["youtube"] = YtDlpResolver(max_duration_seconds=settings.max_video_seconds)
         ctx["media_dir"] = settings.uploads_dir
+        ctx["kept_audio_dir"] = settings.kept_audio_dir if settings.keep_audio else None
         ctx["index"] = ChunkIndex(url=settings.qdrant_url, collection=settings.qdrant_collection)
         # A single worker runs at a time, so anything still transcribing was orphaned.
         if failed := await ingestion.fail_interrupted_jobs(ctx["pool"]):
