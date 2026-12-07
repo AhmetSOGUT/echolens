@@ -63,7 +63,7 @@ def playlist_url(playlist_id: str) -> str:
     return f"https://www.youtube.com/playlist?list={playlist_id}"
 
 
-def _split(url: str) -> tuple[str, str, list[str], dict[str, list[str]]] | None:
+def _url_parts(url: str) -> tuple[str, list[str], dict[str, list[str]]] | None:
     """A URL's lower-cased host, path segments and query; None unless it is http(s)."""
     url = url.strip()
     if "://" not in url:
@@ -72,7 +72,7 @@ def _split(url: str) -> tuple[str, str, list[str], dict[str, list[str]]] | None:
     if parts.scheme not in {"http", "https"}:
         return None
     segments = [s for s in parts.path.split("/") if s]
-    return (parts.hostname or "").lower(), parts.path, segments, parse_qs(parts.query)
+    return (parts.hostname or "").lower(), segments, parse_qs(parts.query)
 
 
 def parse_playlist_id(url: str) -> str | None:
@@ -80,10 +80,10 @@ def parse_playlist_id(url: str) -> str | None:
 
     A watch URL that also names a playlist (`watch?v=...&list=...`) is a video, not this.
     """
-    split = _split(url)
-    if split is None:
+    url_parts = _url_parts(url)
+    if url_parts is None:
         return None
-    host, _, segments, query = split
+    host, segments, query = url_parts
     if host not in _YOUTUBE_HOSTS or segments != ["playlist"]:
         return None
     candidate = query.get("list", [None])[0]
@@ -92,10 +92,10 @@ def parse_playlist_id(url: str) -> str | None:
 
 def parse_video_id(url: str) -> str | None:
     """The video id in a YouTube video URL (watch, youtu.be, shorts, embed or live), else None."""
-    split = _split(url)
-    if split is None:
+    url_parts = _url_parts(url)
+    if url_parts is None:
         return None
-    host, _, segments, query = split
+    host, segments, query = url_parts
     candidate: str | None = None
     if host == "youtu.be" and segments:
         candidate = segments[0]

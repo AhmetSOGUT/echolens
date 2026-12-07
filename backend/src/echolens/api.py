@@ -106,6 +106,10 @@ class IngestionStarted(BaseModel):
     source: SourceOut
     job: JobOut
 
+    @classmethod
+    def of(cls, source: Source, job: IngestionJob) -> "IngestionStarted":
+        return cls(source=SourceOut.of(source), job=JobOut.of(job))
+
 
 class PlaylistAdded(BaseModel):
     title: str
@@ -222,7 +226,7 @@ def create_app(
             raise HTTPException(
                 status.HTTP_503_SERVICE_UNAVAILABLE, ingestion.QUEUE_FAILED
             ) from exc
-        return IngestionStarted(source=SourceOut.of(source), job=JobOut.of(job))
+        return IngestionStarted.of(source, job)
 
     def rejected(exc: SourceRejected) -> HTTPException:
         return HTTPException(_REJECTION_STATUS[type(exc)], str(exc))
@@ -268,7 +272,7 @@ def create_app(
         source, job, created = await ingestion.add_youtube_source(_pool(request), video_id)
         if not created:
             response.status_code = status.HTTP_200_OK
-            return IngestionStarted(source=SourceOut.of(source), job=JobOut.of(job))
+            return IngestionStarted.of(source, job)
         return await queue(request, source, job)
 
     @app.post("/sources/youtube/playlist", status_code=status.HTTP_202_ACCEPTED)
@@ -284,12 +288,12 @@ def create_app(
             raise rejected(exc) from exc
         added: list[IngestionStarted] = []
         existing: list[IngestionStarted] = []
-        for video_id in playlist.video_ids:
+        for video_id in dict.fromkeys(playlist.video_ids):  # each video once, in order
             source, job, created = await ingestion.add_youtube_source(_pool(request), video_id)
             if created:
                 added.append(await queue(request, source, job))
             else:
-                existing.append(IngestionStarted(source=SourceOut.of(source), job=JobOut.of(job)))
+                existing.append(IngestionStarted.of(source, job))
         return PlaylistAdded(title=playlist.title, added=added, existing=existing)
 
     @app.post("/sources/{source_id}/retry", status_code=status.HTTP_202_ACCEPTED)

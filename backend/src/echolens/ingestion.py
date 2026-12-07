@@ -236,7 +236,8 @@ async def fail_job(pool: asyncpg.Pool, job_id: uuid.UUID, error: str) -> None:
 
 
 async def retry_source(pool: asyncpg.Pool, source_id: uuid.UUID) -> tuple[Source, IngestionJob]:
-    """Queue a failed Source's latest job again, from its stored media or its URL.
+    """Queue a failed Source's latest job again: from its stored media or its URL, or, when
+    indexing failed, from its stored Transcript Segments.
 
     Raises LookupError for an unknown Source, NotRetryable when its latest job hasn't failed
     or nothing is left to ingest it from.
@@ -251,8 +252,10 @@ async def retry_source(pool: asyncpg.Pool, source_id: uuid.UUID) -> tuple[Source
             raise LookupError(source_id)
         if job["status"] != "failed":
             raise NotRetryable("Only a Source whose ingestion failed can be retried.")
-        if job["media_path"] is None and job["source_url"] is None:
-            # An upload that failed after transcription: its audio is already gone.
+        transcribed = await conn.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM transcript_segments WHERE source_id = $1)", source_id
+        )
+        if job["media_path"] is None and job["source_url"] is None and not transcribed:
             raise NotRetryable("This recording is no longer stored. Please upload it again.")
         job_row = await conn.fetchrow(
             "UPDATE ingestion_jobs SET status = 'queued', error = NULL, updated_at = now() "
@@ -296,8 +299,12 @@ async def run_ingestion(
     """
     # Claim the job: only a queued job moves on, so a duplicate run is a no-op.
     row = await pool.fetchrow(
-        "UPDATE ingestion_jobs SET updated_at = now(), status = CASE WHEN media_path IS NULL "
-        "THEN 'downloading' ELSE 'transcribing' END "
+        # With no media, a Source whose Transcript Segments are stored (a retry after indexing
+        # failed) is only indexed again; otherwise its media is downloaded first.
+        "UPDATE ingestion_jobs j SET updated_at = now(), status = CASE "
+        "WHEN media_path IS NOT NULL THEN 'transcribing' "
+        "WHEN EXISTS (SELECT 1 FROM transcript_segments t WHERE t.source_id = j.source_id) "
+        "THEN 'indexing' ELSE 'downloading' END "
         "WHERE id = $1 AND status = 'queued' RETURNING source_id, media_path, source_url, status",
         job_id,
     )
@@ -308,41 +315,47 @@ async def run_ingestion(
 
     stage: JobStatus = row["status"]
     try:
-        if row["media_path"] is None:
-            media_path = await _download(
-                pool, job_id, source_id, row["source_url"], youtube=youtube, media_dir=media_dir
-            )
-            stage = "transcribing"
+        if stage == "indexing":
+            segments = await get_segments(pool, source_id)
         else:
-            media_path = Path(row["media_path"])
+            if row["media_path"] is None:
+                media_path = await _download(
+                    pool, job_id, source_id, row["source_url"], youtube=youtube, media_dir=media_dir
+                )
+                stage = "transcribing"
+            else:
+                media_path = Path(row["media_path"])
 
-        transcript = await transcribe_recording(transcriber, media_path)
-        if kept_audio_dir is not None:
-            # Move it before the job forgets its path, so a failed move still lets
-            # `fail_job` delete the upload.
-            await _keep_audio(media_path, source_id, kept_audio_dir)
-        async with pool.acquire() as conn, conn.transaction():
-            await conn.execute("DELETE FROM transcript_segments WHERE source_id = $1", source_id)
-            await conn.executemany(
-                "INSERT INTO transcript_segments (source_id, position, start_seconds, "
-                "end_seconds, text) VALUES ($1, $2, $3, $4, $5)",
-                [
-                    (source_id, i, s.start_seconds, s.end_seconds, s.text)
-                    for i, s in enumerate(transcript.segments)
-                ],
-            )
-            await conn.execute(
-                "UPDATE sources SET language = $2 WHERE id = $1", source_id, transcript.language
-            )
-            await conn.execute(
-                "UPDATE ingestion_jobs SET status = 'indexing', media_path = NULL, "
-                "updated_at = now() WHERE id = $1",
-                job_id,
-            )
-        await anyio.Path(media_path).unlink(missing_ok=True)  # gone if it was kept
+            transcript = await transcribe_recording(transcriber, media_path)
+            if kept_audio_dir is not None:
+                # Move it before the job forgets its path, so a failed move still lets
+                # `fail_job` delete the upload.
+                await _keep_audio(media_path, source_id, kept_audio_dir)
+            async with pool.acquire() as conn, conn.transaction():
+                await conn.execute(
+                    "DELETE FROM transcript_segments WHERE source_id = $1", source_id
+                )
+                await conn.executemany(
+                    "INSERT INTO transcript_segments (source_id, position, start_seconds, "
+                    "end_seconds, text) VALUES ($1, $2, $3, $4, $5)",
+                    [
+                        (source_id, i, s.start_seconds, s.end_seconds, s.text)
+                        for i, s in enumerate(transcript.segments)
+                    ],
+                )
+                await conn.execute(
+                    "UPDATE sources SET language = $2 WHERE id = $1", source_id, transcript.language
+                )
+                await conn.execute(
+                    "UPDATE ingestion_jobs SET status = 'indexing', media_path = NULL, "
+                    "updated_at = now() WHERE id = $1",
+                    job_id,
+                )
+            await anyio.Path(media_path).unlink(missing_ok=True)  # gone if it was kept
+            segments = transcript.segments
 
         stage = "indexing"
-        chunks = chunk_transcript(transcript.segments)
+        chunks = chunk_transcript(segments)
         vectors = await embedder.embed_documents([c.text for c in chunks]) if chunks else []
         await index.replace_source(source_id, chunks, vectors)
         await pool.execute(

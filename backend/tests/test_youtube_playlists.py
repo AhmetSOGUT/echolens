@@ -73,7 +73,7 @@ async def test_a_playlist_listing_a_video_twice_adds_it_once(
         body = (await client.post("/sources/youtube/playlist", json={"url": PLAYLIST_URL})).json()
 
     assert len(body["added"]) == 1
-    assert len(body["existing"]) == 1
+    assert body["existing"] == []
 
 
 @pytest.mark.parametrize(

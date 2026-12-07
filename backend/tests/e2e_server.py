@@ -47,10 +47,11 @@ class E2EYouTubeResolver(FakeYouTubeResolver):
 
     def __init__(self) -> None:
         super().__init__(playlists={PLAYLIST_ID: PLAYLIST}, titles=TITLES)
+        self.flaky_failed = False
 
     async def download_audio(self, video_id: str, destination: Path) -> DownloadedAudio:
-        if video_id == FLAKY_VIDEO_ID and FLAKY_VIDEO_ID not in self.calls:
-            self.calls.append(video_id)
+        if video_id == FLAKY_VIDEO_ID and not self.flaky_failed:
+            self.flaky_failed = True
             raise VideoUnavailable("The download timed out.")
         return await super().download_audio(video_id, destination)
 

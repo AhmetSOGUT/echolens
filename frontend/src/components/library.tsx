@@ -163,7 +163,10 @@ function YouTubeForm({ onAdded }: { onAdded: () => void }) {
         setNotice(playlistNotice(result.title, result.added.length, result.existing.length));
       } else {
         const result = await api.addYouTubeVideo(url.trim());
-        if (result.alreadyInArchive) setNotice(`Already in the archive: ${result.source.title}`);
+        if (result.alreadyInArchive) {
+          const failed = result.source.status === "failed" ? " Its ingestion failed: retry it below." : "";
+          setNotice(`Already in the archive: ${result.source.title}.${failed}`);
+        }
       }
       setUrl("");
       onAdded();

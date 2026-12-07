@@ -5,10 +5,11 @@ import uuid
 import httpx
 
 from echolens.config import Settings
+from echolens.embedding import EmbeddingError
 from echolens.transcription import TranscriptionRateLimited
 from echolens.youtube import VideoUnavailable
 from tests.conftest import ClientFactory, WorkerRunner
-from tests.fakes import FakeTranscriber, FakeYouTubeResolver
+from tests.fakes import FakeEmbedder, FakeTranscriber, FakeYouTubeResolver
 
 RATE_LIMITED = TranscriptionRateLimited("Groq's rate limit was reached. Try again later.")
 
@@ -105,3 +106,22 @@ async def test_a_retry_that_cannot_be_queued_fails_again_and_can_be_retried_late
     assert (await client.post(f"/sources/{source_id}/retry")).status_code == 202
     await run_worker(FakeTranscriber())
     assert (await client.get(f"/sources/{source_id}")).json()["status"] == "ready"
+
+
+async def test_a_source_that_failed_while_indexing_is_re_indexed_without_transcribing_again(
+    client: httpx.AsyncClient, run_worker: WorkerRunner
+) -> None:
+    source_id = await _upload(client)
+    await run_worker(
+        FakeTranscriber(), embedder=FakeEmbedder(error=EmbeddingError("Embeddings failed."))
+    )
+    assert (await client.get(f"/sources/{source_id}")).json()["error"] == "Embeddings failed."
+
+    assert (await client.post(f"/sources/{source_id}/retry")).status_code == 202
+    transcriber = FakeTranscriber()
+    await run_worker(transcriber)
+
+    assert (await client.get(f"/sources/{source_id}")).json()["status"] == "ready"
+    assert transcriber.calls == []
+    body = (await client.post("/ask", json={"question": "retrieval augmented generation"})).json()
+    assert [c["source_id"] for c in body["citations"]] == [source_id]
