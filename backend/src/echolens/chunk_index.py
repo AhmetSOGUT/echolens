@@ -1,5 +1,6 @@
 """The chunk index: chunks and their vectors in Qdrant, searchable by similarity."""
 
+import asyncio
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -26,6 +27,8 @@ class ChunkIndex:
     def __init__(self, *, url: str, collection: str) -> None:
         self._client = AsyncQdrantClient(url=url)
         self._collection = collection
+        # Jobs indexing at once into an empty archive must not all create the collection.
+        self._creating = asyncio.Lock()
 
     async def replace_source(
         self, source_id: uuid.UUID, chunks: Sequence[Chunk], vectors: Sequence[Sequence[float]]
@@ -34,7 +37,8 @@ class ChunkIndex:
         if not chunks:
             await self.delete_source(source_id)
             return
-        await self._ensure_collection(dimension=len(vectors[0]))
+        async with self._creating:
+            await self._ensure_collection(dimension=len(vectors[0]))
         await self.delete_source(source_id)
         await self._client.upsert(
             self._collection,

@@ -63,6 +63,8 @@ def build_worker(
 
     return Worker(
         functions=[func(ingest, name=INGEST_TASK, max_tries=1)],
+        # One recording at a time: transcription takes all the CPU, or the GPU's memory.
+        max_jobs=1,
         queue_name=settings.queue_name,
         redis_settings=redis_settings(settings),
         ctx=dict(context) if context else None,
