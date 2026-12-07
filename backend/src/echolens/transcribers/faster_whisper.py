@@ -22,6 +22,7 @@ class FasterWhisperTranscriber:
         self._compute_type = compute_type
         self._model: Any = None
         self._lock = threading.Lock()
+        self.max_file_bytes: int | None = None  # local files of any size
 
     def _load(self) -> Any:
         with self._lock:

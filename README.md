@@ -20,6 +20,8 @@ Then open <http://localhost:3000>, paste a YouTube video URL or upload an audio 
 
 For YouTube videos, the background worker downloads only the audio (with [yt-dlp](https://github.com/yt-dlp/yt-dlp)), deletes it once transcribed, and stores the video's metadata: title, channel, description, publish date, duration and license. Playback uses YouTube's embedded player; EchoLens never hosts video.
 
+Multi-hour recordings work with any transcription provider. Audio over the provider's upload limit (25 MB on Groq's free tier) is re-encoded into small mono Opus parts and transcribed part by part, and the Timestamps stay on the recording's own timeline. Audio is deleted once transcribed; set `ECHOLENS_KEEP_AUDIO=true` to keep it in the data directory's `audio/` folder, named by Source id, for re-transcribing later.
+
 > **Downloading content is your responsibility.** You run EchoLens and decide what it downloads. Respect YouTube's Terms of Service and each video's license and copyright.
 
 By default, transcription runs locally with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (the model is downloaded on first use). To use Groq's free Whisper API instead, copy `.env.example` to `.env` and set `ECHOLENS_TRANSCRIBER=groq` and `ECHOLENS_GROQ_API_KEY`.

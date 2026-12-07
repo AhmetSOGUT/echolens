@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     queue_name: str = "echolens:ingestion"
     max_upload_bytes: int = 2 * 1024**3
     max_video_seconds: float = 4 * 60 * 60  # longer YouTube videos are rejected
+    # Keep each Source's audio after transcription (in `kept_audio_dir`), e.g. to
+    # re-transcribe it later with a better model. Off: audio is deleted once transcribed.
+    keep_audio: bool = False
 
     # Transcription
     transcriber: Literal["faster-whisper", "groq"] = "faster-whisper"
@@ -44,3 +47,8 @@ class Settings(BaseSettings):
     @property
     def uploads_dir(self) -> Path:
         return self.data_dir / "uploads"
+
+    @property
+    def kept_audio_dir(self) -> Path:
+        """Where audio is kept when `keep_audio` is on, named by Source id."""
+        return self.data_dir / "audio"

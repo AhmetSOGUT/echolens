@@ -153,18 +153,21 @@ class WorkerRunner(Protocol):
         *,
         embedder: Embedder | None = None,
         youtube: YouTubeResolver | None = None,
+        settings: Settings | None = None,
     ) -> Awaitable[None]: ...
 
 
 @pytest.fixture
 def run_worker(settings: Settings) -> WorkerRunner:
-    """Run the ingestion worker until the queue is empty (arq burst mode)."""
+    """Run the ingestion worker until the queue is empty (arq burst mode), with the test
+    settings or variations of them."""
 
     async def _run(
         transcriber: Transcriber,
         *,
         embedder: Embedder | None = None,
         youtube: YouTubeResolver | None = None,
+        settings: Settings = settings,
     ) -> None:
         pool = await db.create_pool(settings.database_url)
         worker = build_worker(

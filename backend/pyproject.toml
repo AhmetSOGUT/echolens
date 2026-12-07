@@ -13,13 +13,14 @@ dependencies = [
     "redis>=5.2",
     "arq>=0.26",
     "python-multipart>=0.0.20",
+    # Decodes and re-encodes audio (Groq upload parts). faster-whisper 1.2 passes
+    # `metadata_errors` to av.open(), which PyAV 16 removed.
+    "av>=11,<16",
     "yt-dlp>=2025.1",
 ]
 
 [project.optional-dependencies]
 local = [
-    # faster-whisper 1.2 passes `metadata_errors` to av.open(), which PyAV 16 removed.
-    "av>=11,<16",
     "faster-whisper>=1.1",
     "fastembed>=0.7",
 ]

@@ -19,6 +19,7 @@ from echolens.transcription import (
     Transcriber,
     TranscriptionError,
     TranscriptSegment,
+    transcribe_recording,
 )
 from echolens.youtube import VideoUnavailable, YouTubeResolver, parse_video_id
 
@@ -214,11 +215,14 @@ async def run_ingestion(
     index: ChunkIndex,
     youtube: YouTubeResolver,
     media_dir: Path,
+    kept_audio_dir: Path | None = None,
 ) -> None:
     """Download a queued job's media if it was added by URL, transcribe it, store its
     Transcript Segments, then chunk and index them for retrieval.
 
-    The job always ends `ready` or `failed`, and its media file is deleted either way.
+    The job always ends `ready` or `failed`. Its media file is deleted either way, unless
+    `kept_audio_dir` is given: then a transcribed Source's audio is moved there, named by
+    the Source's id.
     """
     # Claim the job: only a queued job moves on, so a duplicate run is a no-op.
     row = await pool.fetchrow(
@@ -242,7 +246,7 @@ async def run_ingestion(
         else:
             media_path = Path(row["media_path"])
 
-        transcript = await transcriber.transcribe(media_path)
+        transcript = await transcribe_recording(transcriber, media_path)
         async with pool.acquire() as conn, conn.transaction():
             await conn.execute("DELETE FROM transcript_segments WHERE source_id = $1", source_id)
             await conn.executemany(
@@ -261,7 +265,7 @@ async def run_ingestion(
                 "updated_at = now() WHERE id = $1",
                 job_id,
             )
-        await anyio.Path(media_path).unlink(missing_ok=True)
+        await _keep_or_delete(media_path, source_id, kept_audio_dir)
 
         stage = "indexing"
         chunks = chunk_transcript(transcript.segments)
@@ -281,6 +285,18 @@ async def run_ingestion(
     except Exception:
         log.exception("ingestion crashed for job %s while %s", job_id, stage)
         await fail_job(pool, job_id, f"{_STAGE_NAMES[stage]} failed unexpectedly.")
+
+
+async def _keep_or_delete(
+    media_path: Path, source_id: uuid.UUID, kept_audio_dir: Path | None
+) -> None:
+    if kept_audio_dir is None:
+        await anyio.Path(media_path).unlink(missing_ok=True)
+        return
+    await anyio.Path(kept_audio_dir).mkdir(parents=True, exist_ok=True)
+    kept = kept_audio_dir / f"{source_id}{media_path.suffix}"
+    # `media_dir` and `kept_audio_dir` share the data directory, so this is a rename.
+    await anyio.Path(media_path).replace(kept)
 
 
 async def _download(
