@@ -26,7 +26,9 @@ export function BackendStatus() {
 
   useEffect(() => {
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
+    // Chained timeouts (not setInterval) so a slow response never overlaps the next poll.
     async function poll() {
       try {
         const response = await fetch(`${API_URL}/ready`, { cache: "no-store" });
@@ -35,13 +37,13 @@ export function BackendStatus() {
       } catch {
         if (!cancelled) setState({ kind: "unreachable" });
       }
+      if (!cancelled) timer = setTimeout(poll, POLL_INTERVAL_MS);
     }
 
     poll();
-    const timer = setInterval(poll, POLL_INTERVAL_MS);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      clearTimeout(timer);
     };
   }, []);
 

@@ -15,6 +15,8 @@ COPY src ./src
 RUN uv sync --frozen --no-dev
 
 ENV PATH="/app/.venv/bin:$PATH"
+RUN useradd --system --uid 1001 echolens
+USER echolens
 EXPOSE 8000
 
 CMD ["uvicorn", "echolens.api:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]

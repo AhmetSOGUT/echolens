@@ -4,7 +4,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     """Runtime configuration, read from `ECHOLENS_*` environment variables (or a `.env` file)."""
 
-    model_config = SettingsConfigDict(env_prefix="ECHOLENS_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="ECHOLENS_", env_file=(".env", "../.env"), extra="ignore"
+    )
 
     database_url: str = "postgresql://echolens:echolens@localhost:5433/echolens"
     qdrant_url: str = "http://localhost:6333"
