@@ -22,6 +22,7 @@ from echolens import db
 from echolens.api import create_app
 from echolens.config import Settings
 from echolens.worker import build_worker
+from echolens.youtube import DownloadedAudio, Playlist, VideoUnavailable
 from tests.fakes import (
     SEARCH_TALK,
     FakeEmbedder,
@@ -30,9 +31,28 @@ from tests.fakes import (
     FakeYouTubeResolver,
 )
 
+# A playlist of two talks; the second one's first download fails, so it can be retried.
+PLAYLIST_ID = "PLe2eSearchTalks"
+FLAKY_VIDEO_ID = "e2eFlaky002"
+PLAYLIST = Playlist(title="Search talks", video_ids=["e2eSteady01", FLAKY_VIDEO_ID])
+TITLES = {"e2eSteady01": "Steady talk", FLAKY_VIDEO_ID: "Flaky talk"}
+
 E2E_DATABASE = "echolens_e2e"
 E2E_REDIS_DB = 14
 WORKER_POLL_SECONDS = 0.5
+
+
+class E2EYouTubeResolver(FakeYouTubeResolver):
+    """The fake YouTube, whose flaky video can't be downloaded the first time."""
+
+    def __init__(self) -> None:
+        super().__init__(playlists={PLAYLIST_ID: PLAYLIST}, titles=TITLES)
+
+    async def download_audio(self, video_id: str, destination: Path) -> DownloadedAudio:
+        if video_id == FLAKY_VIDEO_ID and FLAKY_VIDEO_ID not in self.calls:
+            self.calls.append(video_id)
+            raise VideoUnavailable("The download timed out.")
+        return await super().download_audio(video_id, destination)
 
 
 def _e2e_settings() -> Settings:
@@ -81,7 +101,7 @@ async def _run_worker(settings: Settings) -> None:
         "pool": pool,
         "transcriber": FakeTranscriber(transcript=SEARCH_TALK),
         "embedder": FakeEmbedder(),
-        "youtube": FakeYouTubeResolver(),
+        "youtube": E2EYouTubeResolver(),
     }
     try:
         while True:
@@ -97,7 +117,12 @@ async def _run_worker(settings: Settings) -> None:
 
 def create_e2e_app() -> FastAPI:
     settings = _e2e_settings()
-    app = create_app(settings, embedder=FakeEmbedder(), generator=FakeGenerator())
+    app = create_app(
+        settings,
+        embedder=FakeEmbedder(),
+        generator=FakeGenerator(),
+        youtube=E2EYouTubeResolver(),
+    )
     api_lifespan = app.router.lifespan_context
 
     @asynccontextmanager

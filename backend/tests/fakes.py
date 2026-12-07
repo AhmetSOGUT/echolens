@@ -13,7 +13,7 @@ import anyio
 from echolens.generation import CitableChunk, GeneratedAnswer
 from echolens.sources import VideoMetadata
 from echolens.transcription import Transcript, TranscriptionError, TranscriptSegment
-from echolens.youtube import DownloadedAudio, watch_url
+from echolens.youtube import DownloadedAudio, Playlist, PlaylistUnavailable, watch_url
 
 # A three-minute talk, one sentence every 15 seconds.
 _SENTENCES = [
@@ -76,11 +76,27 @@ class FakeTranscriber:
 
 class FakeYouTubeResolver:
     """Stand-in for yt-dlp: "downloads" a few bytes of audio for any video id and describes
-    every video the same way, or raises a given error (e.g. VideoUnavailable)."""
+    every video the same way, lists the given playlists, or raises a given error (e.g.
+    VideoUnavailable, PlaylistUnavailable)."""
 
-    def __init__(self, *, error: BaseException | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        error: BaseException | None = None,
+        playlists: dict[str, Playlist] | None = None,
+        titles: dict[str, str] | None = None,
+    ) -> None:
         self.error = error
+        self.playlists = playlists or {}
+        self.titles = titles or {}  # per video id; others are "Search engines, explained"
         self.calls: list[str] = []
+
+    async def list_playlist(self, playlist_id: str) -> Playlist:
+        if self.error:
+            raise self.error
+        if playlist_id not in self.playlists:
+            raise PlaylistUnavailable("This playlist could not be read.")
+        return self.playlists[playlist_id]
 
     async def download_audio(self, video_id: str, destination: Path) -> DownloadedAudio:
         self.calls.append(video_id)
@@ -93,7 +109,7 @@ class FakeYouTubeResolver:
             metadata=VideoMetadata(
                 video_id=video_id,
                 url=watch_url(video_id),
-                title="Search engines, explained",
+                title=self.titles.get(video_id, "Search engines, explained"),
                 channel="The Search Show",
                 description="A conversation about how search works.",
                 published_on=date(2024, 3, 15),

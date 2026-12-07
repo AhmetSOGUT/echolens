@@ -27,6 +27,26 @@ export type Source = {
   video: Video | null;
 };
 
+export type Job = {
+  id: string;
+  source_id: string;
+  status: JobStatus;
+  error: string | null;
+};
+
+export type IngestionStarted = { source: Source; job: Job };
+
+/** A video Source, and whether adding it created it or found it already in the archive. */
+export type YouTubeVideoAdded = IngestionStarted & { alreadyInArchive: boolean };
+
+export type PlaylistAdded = {
+  title: string;
+  /** New Sources, queued. */
+  added: IngestionStarted[];
+  /** Videos already in the archive. */
+  existing: IngestionStarted[];
+};
+
 export type Segment = {
   start_seconds: number;
   end_seconds: number;
@@ -69,13 +89,24 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function requestWithStatus<T>(
+  path: string,
+  init?: RequestInit,
+): Promise<{ status: number; body: T }> {
   const response = await fetch(`${API_URL}${path}`, { cache: "no-store", ...init });
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { detail?: string } | null;
     throw new ApiError(response.status, body?.detail ?? `Request failed (${response.status})`);
   }
-  return (await response.json()) as T;
+  return { status: response.status, body: (await response.json()) as T };
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return (await requestWithStatus<T>(path, init)).body;
+}
+
+function postJson(body: unknown): RequestInit {
+  return { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
 }
 
 export const api = {
@@ -87,18 +118,14 @@ export const api = {
     form.append("file", file);
     return request<{ source: Source }>("/sources", { method: "POST", body: form });
   },
-  addYouTubeVideo: (url: string) =>
-    request<{ source: Source }>("/sources/youtube", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url }),
-    }),
-  ask: (question: string) =>
-    request<Answer>("/ask", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question }),
-    }),
+  /** 200 instead of 202 means the video was already in the archive. */
+  addYouTubeVideo: async (url: string): Promise<YouTubeVideoAdded> => {
+    const { status, body } = await requestWithStatus<IngestionStarted>("/sources/youtube", postJson({ url }));
+    return { ...body, alreadyInArchive: status === 200 };
+  },
+  addYouTubePlaylist: (url: string) => request<PlaylistAdded>("/sources/youtube/playlist", postJson({ url })),
+  retrySource: (id: string) => request<IngestionStarted>(`/sources/${id}/retry`, { method: "POST" }),
+  ask: (question: string) => request<Answer>("/ask", postJson({ question })),
 };
 
 /** Job statuses of a Source that is still being ingested. */
@@ -108,6 +135,17 @@ export const IN_PROGRESS: ReadonlySet<JobStatus> = new Set([
   "transcribing",
   "indexing",
 ]);
+
+/** Whether `url` is a YouTube playlist page (`/playlist?list=…`) rather than a video. The
+ * backend decides for certain; this only picks which endpoint to send the URL to. */
+export function isPlaylistUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url.includes("://") ? url : `https://${url}`);
+    return parsed.pathname.replace(/\/+$/, "") === "/playlist" && parsed.searchParams.has("list");
+  } catch {
+    return false;
+  }
+}
 
 /** The id of the transcript segment that starts at `seconds`. */
 export function segmentAnchor(seconds: number): string {

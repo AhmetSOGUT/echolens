@@ -24,7 +24,7 @@ from echolens.transcription import (
     parts_dir_for,
     transcribe_recording,
 )
-from echolens.youtube import VideoUnavailable, YouTubeResolver, parse_video_id
+from echolens.youtube import VideoUnavailable, YouTubeResolver, parse_video_id, watch_url
 
 log = logging.getLogger(__name__)
 
@@ -89,7 +89,8 @@ _JOB_COLUMNS = "id, source_id, status, error, created_at, updated_at"
 
 def _source(row: asyncpg.Record) -> Source:
     video = None
-    if row["video_id"] is not None:
+    # A YouTube Source has its video id from the start; the rest arrives with the download.
+    if row["url"] is not None:
         video = VideoMetadata(
             video_id=row["video_id"],
             url=row["url"],
@@ -118,30 +119,63 @@ async def create_source(
     source_id: uuid.UUID,
     kind: SourceKind,
     title: str,
-    media_path: Path | None = None,
-    source_url: str | None = None,
+    media_path: Path,
 ) -> tuple[Source, IngestionJob]:
-    """Record a new Source and its first ingestion job, queued.
-
-    Give the job either its media (an upload) or the URL the worker downloads it from.
-    """
-    if (media_path is None) == (source_url is None):
-        raise ValueError("Give exactly one of media_path and source_url.")
+    """Record a new Source with its media already stored (an upload), and its first
+    ingestion job, queued. YouTube Sources are added with `add_youtube_source`."""
     async with pool.acquire() as conn, conn.transaction():
         await conn.execute(
             "INSERT INTO sources (id, kind, title) VALUES ($1, $2, $3)", source_id, kind, title
         )
         job_row = await conn.fetchrow(
-            f"INSERT INTO ingestion_jobs (id, source_id, status, media_path, source_url) "
-            f"VALUES ($1, $2, 'queued', $3, $4) RETURNING {_JOB_COLUMNS}",
+            f"INSERT INTO ingestion_jobs (id, source_id, status, media_path) "
+            f"VALUES ($1, $2, 'queued', $3) RETURNING {_JOB_COLUMNS}",
             uuid.uuid4(),
             source_id,
-            str(media_path) if media_path else None,
-            source_url,
+            str(media_path),
         )
         source_row = await conn.fetchrow(f"{_SOURCE_SELECT} WHERE s.id = $1", source_id)
     assert job_row is not None and source_row is not None
     return _source(source_row), IngestionJob(**job_row)
+
+
+async def add_youtube_source(
+    pool: asyncpg.Pool, video_id: str
+) -> tuple[Source, IngestionJob, bool]:
+    """The Source of a YouTube video and its latest job: a new one, queued, unless the
+    video is already in the archive. The flag says whether it was created."""
+    url = watch_url(video_id)
+    async with pool.acquire() as conn, conn.transaction():
+        # Serialise adds of the same video, so two at once can't both create it.
+        await conn.execute("SELECT pg_advisory_xact_lock(hashtext($1))", f"youtube:{video_id}")
+        source_row = await conn.fetchrow(
+            f"{_SOURCE_SELECT} WHERE s.video_id = $1 ORDER BY s.created_at LIMIT 1", video_id
+        )
+        if source_row is not None:
+            job_row = await conn.fetchrow(
+                f"SELECT {_JOB_COLUMNS} FROM ingestion_jobs WHERE source_id = $1 "
+                "ORDER BY created_at DESC LIMIT 1",
+                source_row["id"],
+            )
+            assert job_row is not None
+            return _source(source_row), IngestionJob(**job_row), False
+        source_id = uuid.uuid4()
+        await conn.execute(
+            "INSERT INTO sources (id, kind, title, video_id) VALUES ($1, 'youtube', $2, $3)",
+            source_id,
+            url,
+            video_id,
+        )
+        job_row = await conn.fetchrow(
+            f"INSERT INTO ingestion_jobs (id, source_id, status, source_url) "
+            f"VALUES ($1, $2, 'queued', $3) RETURNING {_JOB_COLUMNS}",
+            uuid.uuid4(),
+            source_id,
+            url,
+        )
+        source_row = await conn.fetchrow(f"{_SOURCE_SELECT} WHERE s.id = $1", source_id)
+    assert job_row is not None and source_row is not None
+    return _source(source_row), IngestionJob(**job_row), True
 
 
 async def get_job(pool: asyncpg.Pool, job_id: uuid.UUID) -> IngestionJob | None:
@@ -183,21 +217,51 @@ async def get_segments(pool: asyncpg.Pool, source_id: uuid.UUID) -> list[Transcr
     return [TranscriptSegment(**row) for row in rows]
 
 
+class NotRetryable(Exception):
+    """The Source's ingestion can't be retried. The message says why."""
+
+
 async def fail_job(pool: asyncpg.Pool, job_id: uuid.UUID, error: str) -> None:
-    """End a job as failed and delete its media (retrying means uploading again)."""
+    """End a job as failed. Its media stays, so the job can be retried (`retry_source`)."""
     row = await pool.fetchrow(
-        "UPDATE ingestion_jobs j SET status = 'failed', error = $2, media_path = NULL, "
-        "updated_at = now() FROM ingestion_jobs previous "
-        "WHERE j.id = $1 AND previous.id = j.id "
-        "RETURNING previous.media_path",
+        "UPDATE ingestion_jobs SET status = 'failed', error = $2, updated_at = now() "
+        "WHERE id = $1 RETURNING media_path",
         job_id,
         error,
     )
     if row and row["media_path"]:
-        await anyio.Path(row["media_path"]).unlink(missing_ok=True)
         # Parts a worker killed mid-split left behind (see `transcribe_recording`).
         parts_dir = parts_dir_for(Path(row["media_path"]))
         await anyio.to_thread.run_sync(lambda: shutil.rmtree(parts_dir, ignore_errors=True))
+
+
+async def retry_source(pool: asyncpg.Pool, source_id: uuid.UUID) -> tuple[Source, IngestionJob]:
+    """Queue a failed Source's latest job again, from its stored media or its URL.
+
+    Raises LookupError for an unknown Source, NotRetryable when its latest job hasn't failed
+    or nothing is left to ingest it from.
+    """
+    async with pool.acquire() as conn, conn.transaction():
+        job = await conn.fetchrow(
+            "SELECT id, status, media_path, source_url FROM ingestion_jobs WHERE source_id = $1 "
+            "ORDER BY created_at DESC LIMIT 1 FOR UPDATE",
+            source_id,
+        )
+        if job is None:
+            raise LookupError(source_id)
+        if job["status"] != "failed":
+            raise NotRetryable("Only a Source whose ingestion failed can be retried.")
+        if job["media_path"] is None and job["source_url"] is None:
+            # An upload that failed after transcription: its audio is already gone.
+            raise NotRetryable("This recording is no longer stored. Please upload it again.")
+        job_row = await conn.fetchrow(
+            "UPDATE ingestion_jobs SET status = 'queued', error = NULL, updated_at = now() "
+            f"WHERE id = $1 RETURNING {_JOB_COLUMNS}",
+            job["id"],
+        )
+        source_row = await conn.fetchrow(f"{_SOURCE_SELECT} WHERE s.id = $1", source_id)
+    assert job_row is not None and source_row is not None
+    return _source(source_row), IngestionJob(**job_row)
 
 
 async def fail_interrupted_jobs(pool: asyncpg.Pool) -> int:
@@ -226,9 +290,9 @@ async def run_ingestion(
     """Download a queued job's media if it was added by URL, transcribe it, store its
     Transcript Segments, then chunk and index them for retrieval.
 
-    The job always ends `ready` or `failed`. Its media file is deleted either way, unless
-    `kept_audio_dir` is given: then a transcribed Source's audio is moved there, named by
-    the Source's id.
+    The job always ends `ready` or `failed`. Once transcribed, its media file is deleted,
+    or moved into `kept_audio_dir` (named by the Source's id) when that is given. A failed
+    job keeps its media for a retry.
     """
     # Claim the job: only a queued job moves on, so a duplicate run is a no-op.
     row = await pool.fetchrow(

@@ -154,4 +154,5 @@ async def test_parts_left_by_a_worker_killed_mid_split_are_deleted(
 
     job = (await client.get(f"/jobs/{started['job_id']}")).json()
     assert job["status"] == "failed"
-    assert not any(settings.uploads_dir.iterdir())
+    assert not parts_dir.exists()
+    assert list(settings.uploads_dir.iterdir()) == [upload], "the upload is kept for a retry"

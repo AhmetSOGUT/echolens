@@ -7,12 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from echolens.youtube import VideoUnavailable, YtDlpResolver
+from echolens.youtube import PlaylistUnavailable, VideoUnavailable, YtDlpResolver
 
 pytestmark = pytest.mark.contract
 
 # "Me at the zoo": the first YouTube video, 19 seconds long.
 SHORT_VIDEO_ID = "jNQXAC9IVRw"
+# "Google Search Stories", a public playlist from 2010.
+PLAYLIST_ID = "PLBCF2DAC6FFB574DE"
 AUDIO_EXTENSIONS = {".m4a", ".webm", ".opus", ".ogg", ".mp3"}
 
 
@@ -53,3 +55,16 @@ async def test_a_video_longer_than_the_limit_is_rejected_before_downloading(
         )
 
     assert _files_in(tmp_path) == []
+
+
+async def test_lists_a_playlists_title_and_videos_without_downloading() -> None:
+    playlist = await YtDlpResolver().list_playlist(PLAYLIST_ID)
+
+    assert playlist.title == "Google Search Stories"
+    assert len(playlist.video_ids) >= 10
+    assert all(len(video_id) == 11 for video_id in playlist.video_ids)
+
+
+async def test_a_missing_playlist_is_unavailable() -> None:
+    with pytest.raises(PlaylistUnavailable):
+        await YtDlpResolver().list_playlist("PLaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { api, IN_PROGRESS, type JobStatus, type Source } from "@/lib/api";
+import { api, IN_PROGRESS, isPlaylistUrl, type JobStatus, type Source } from "@/lib/api";
 
 const POLL_INTERVAL_MS = 2000;
 
@@ -87,12 +87,15 @@ export function Library() {
                 )}
                 {source.error && <p className="mt-1 text-sm text-red-600">{source.error}</p>}
               </div>
-              <span
-                className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_STYLES[source.status]}`}
-                data-testid="source-status"
-              >
-                {source.status}
-              </span>
+              <div className="flex shrink-0 items-center gap-2">
+                {source.status === "failed" && <RetryButton source={source} onRetried={refresh} />}
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_STYLES[source.status]}`}
+                  data-testid="source-status"
+                >
+                  {source.status}
+                </span>
+              </div>
             </li>
           ))}
         </ul>
@@ -101,22 +104,71 @@ export function Library() {
   );
 }
 
+function RetryButton({ source, onRetried }: { source: Source; onRetried: () => void }) {
+  const [retrying, setRetrying] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function retry() {
+    setRetrying(true);
+    setError(null);
+    try {
+      await api.retrySource(source.id);
+      onRetried();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not retry");
+    } finally {
+      setRetrying(false);
+    }
+  }
+
+  return (
+    <>
+      {error && <span className="text-xs text-red-600">{error}</span>}
+      <button
+        type="button"
+        onClick={retry}
+        disabled={retrying}
+        aria-label={`Retry ${source.title}`}
+        className="rounded-md border border-zinc-300 px-2.5 py-0.5 text-xs font-medium hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-900"
+      >
+        {retrying ? "Retrying…" : "Retry"}
+      </button>
+    </>
+  );
+}
+
+function playlistNotice(title: string, added: number, existing: number): string {
+  const videos = (n: number) => `${n} video${n === 1 ? "" : "s"}`;
+  const parts = [`Added ${videos(added)} from “${title}”.`];
+  if (existing > 0) parts.push(`${videos(existing)} already in the archive.`);
+  return parts.join(" ");
+}
+
 function YouTubeForm({ onAdded }: { onAdded: () => void }) {
   const [url, setUrl] = useState("");
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const playlist = isPlaylistUrl(url.trim());
 
   async function add(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!url.trim()) return;
     setAdding(true);
     setError(null);
+    setNotice(null);
     try {
-      await api.addYouTubeVideo(url.trim());
+      if (playlist) {
+        const result = await api.addYouTubePlaylist(url.trim());
+        setNotice(playlistNotice(result.title, result.added.length, result.existing.length));
+      } else {
+        const result = await api.addYouTubeVideo(url.trim());
+        if (result.alreadyInArchive) setNotice(`Already in the archive: ${result.source.title}`);
+      }
       setUrl("");
       onAdded();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not add the video");
+      setError(err instanceof Error ? err.message : "Could not add it");
     } finally {
       setAdding(false);
     }
@@ -128,7 +180,7 @@ function YouTubeForm({ onAdded }: { onAdded: () => void }) {
       className="w-full rounded-xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-950"
     >
       <label htmlFor="youtube-url" className="text-sm font-medium uppercase tracking-wide text-zinc-500">
-        Add a YouTube video
+        Add a YouTube video or playlist
       </label>
       <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
         <input
@@ -137,7 +189,7 @@ function YouTubeForm({ onAdded }: { onAdded: () => void }) {
           inputMode="url"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
-          placeholder="https://www.youtube.com/watch?v=…"
+          placeholder="https://www.youtube.com/watch?v=… or /playlist?list=…"
           required
           className="flex-1 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
         />
@@ -146,12 +198,18 @@ function YouTubeForm({ onAdded }: { onAdded: () => void }) {
           disabled={adding || !url.trim()}
           className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
         >
-          {adding ? "Adding…" : "Add video"}
+          {adding ? "Adding…" : playlist ? "Add playlist" : "Add video"}
         </button>
       </div>
       <p className="mt-2 text-xs text-zinc-500">
-        Only the audio is downloaded, and it is deleted once transcribed.
+        Only the audio is downloaded, and it is deleted once transcribed. A playlist adds each
+        of its videos; videos already in the archive are not added twice.
       </p>
+      {notice && (
+        <p className="mt-3 text-sm text-zinc-700 dark:text-zinc-300" role="status">
+          {notice}
+        </p>
+      )}
       {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
     </form>
   );
