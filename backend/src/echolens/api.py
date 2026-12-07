@@ -8,6 +8,7 @@ import anyio
 import asyncpg
 from fastapi import FastAPI, Form, HTTPException, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from echolens import asking, db, ingestion, source_collections
@@ -234,6 +235,16 @@ def create_app(
         allow_headers=["*"],
     )
 
+    @app.exception_handler(source_collections.UnknownCollection)
+    async def unknown_collection(
+        request: Request, exc: source_collections.UnknownCollection
+    ) -> JSONResponse:
+        return JSONResponse({"detail": "Collection not found."}, status.HTTP_404_NOT_FOUND)
+
+    @app.exception_handler(source_collections.NameTaken)
+    async def name_taken(request: Request, exc: source_collections.NameTaken) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status.HTTP_409_CONFLICT)
+
     @app.get("/health")
     async def health() -> dict[str, str]:
         """Liveness: the API process is up."""
@@ -263,10 +274,11 @@ def create_app(
         return HTTPException(_REJECTION_STATUS[type(exc)], str(exc))
 
     async def require_collection(request: Request, collection_id: uuid.UUID | None) -> None:
-        """Fail early with 404, before any media is fetched, for an unknown Collection."""
+        """Fail early, before any media is fetched, for an unknown Collection. (Adding into
+        it still fails with UnknownCollection if it is deleted meanwhile.)"""
         if collection_id is not None:
             if await source_collections.get(_pool(request), collection_id) is None:
-                raise _not_found("Collection")
+                raise source_collections.UnknownCollection(collection_id)
 
     @app.post("/sources", status_code=status.HTTP_202_ACCEPTED)
     async def add_upload(
@@ -292,9 +304,6 @@ def create_app(
                 media_path=media.path,
                 collection_id=collection_id,
             )
-        except source_collections.UnknownCollection as exc:  # deleted meanwhile
-            await anyio.Path(media.path).unlink(missing_ok=True)
-            raise _not_found("Collection") from exc
         except BaseException:
             await anyio.Path(media.path).unlink(missing_ok=True)
             raise
@@ -316,13 +325,9 @@ def create_app(
         video_id = parse_video_id(body.url)
         if video_id is None:
             raise rejected(NotAYouTubeVideo())
-        await require_collection(request, body.collection_id)
-        try:
-            source, job, created = await ingestion.add_youtube_source(
-                _pool(request), video_id, body.collection_id
-            )
-        except source_collections.UnknownCollection as exc:
-            raise _not_found("Collection") from exc
+        source, job, created = await ingestion.add_youtube_source(
+            _pool(request), video_id, body.collection_id
+        )
         if not created:
             response.status_code = status.HTTP_200_OK
             return IngestionStarted.of(source, job)
@@ -344,12 +349,9 @@ def create_app(
         added: list[IngestionStarted] = []
         existing: list[IngestionStarted] = []
         for video_id in dict.fromkeys(playlist.video_ids):  # each video once, in order
-            try:
-                source, job, created = await ingestion.add_youtube_source(
-                    _pool(request), video_id, body.collection_id
-                )
-            except source_collections.UnknownCollection as exc:
-                raise _not_found("Collection") from exc
+            source, job, created = await ingestion.add_youtube_source(
+                _pool(request), video_id, body.collection_id
+            )
             if created:
                 added.append(await queue(request, source, job))
             else:
@@ -412,10 +414,7 @@ def create_app(
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The question is empty.")
         source_ids = None
         if body.collection_id is not None:
-            try:
-                source_ids = await source_collections.source_ids(_pool(request), body.collection_id)
-            except source_collections.UnknownCollection as exc:
-                raise _not_found("Collection") from exc
+            source_ids = await source_collections.source_ids(_pool(request), body.collection_id)
         try:
             answer = await asking.ask(
                 question,
@@ -444,22 +443,16 @@ def create_app(
     @app.post("/collections", status_code=status.HTTP_201_CREATED)
     async def create_collection(request: Request, body: CollectionIn) -> CollectionOut:
         """Create a named Collection to add Sources to."""
-        name = collection_name(body)
-        try:
-            collection = await source_collections.create(_pool(request), name)
-        except source_collections.NameTaken as exc:
-            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+        collection = await source_collections.create(_pool(request), collection_name(body))
         return CollectionOut.of(collection)
 
     @app.patch("/collections/{collection_id}")
     async def rename_collection(
         request: Request, collection_id: uuid.UUID, body: CollectionIn
     ) -> CollectionOut:
+        """Rename a Collection. Names are unique, ignoring case."""
         name = collection_name(body)
-        try:
-            collection = await source_collections.rename(_pool(request), collection_id, name)
-        except source_collections.NameTaken as exc:
-            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+        collection = await source_collections.rename(_pool(request), collection_id, name)
         if collection is None:
             raise _not_found("Collection")
         return CollectionOut.of(collection)
@@ -483,6 +476,7 @@ def create_app(
 
     @app.get("/collections")
     async def list_collections(request: Request) -> list[CollectionOut]:
+        """Every Collection, by name, with how many Sources it holds."""
         return [CollectionOut.of(c) for c in await source_collections.list_all(_pool(request))]
 
     @app.get("/jobs/{job_id}")

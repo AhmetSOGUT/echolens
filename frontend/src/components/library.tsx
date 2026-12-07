@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { CollectionSelect, CollectionsPanel, SMALL_BUTTON } from "@/components/collections";
+import { CollectionSelect, CollectionsPanel, useCollectionChoice } from "@/components/collections";
+import { errorMessage, SMALL_BUTTON } from "@/components/ui";
 import { api, IN_PROGRESS, isPlaylistUrl, type Collection, type JobStatus, type Source } from "@/lib/api";
 
 const POLL_INTERVAL_MS = 2000;
@@ -176,7 +177,7 @@ function DeleteSourceButton({ source, onDeleted }: { source: Source; onDeleted: 
       await api.deleteSource(source.id);
       onDeleted();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not delete it");
+      setError(errorMessage(err, "Could not delete it"));
       setDeleting(false);
     }
   }
@@ -218,7 +219,7 @@ function SourceCollections({
       await api.removeFromCollection(collectionId, source.id);
       onRemoved();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not remove it");
+      setError(errorMessage(err, "Could not remove it"));
     }
   }
 
@@ -254,7 +255,7 @@ function playlistNotice(title: string, added: number, existing: number): string 
 
 function YouTubeForm({ collections, onAdded }: { collections: Collection[]; onAdded: () => void }) {
   const [url, setUrl] = useState("");
-  const [collectionId, setCollectionId] = useState("");
+  const collection = useCollectionChoice(collections);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -268,10 +269,10 @@ function YouTubeForm({ collections, onAdded }: { collections: Collection[]; onAd
     setNotice(null);
     try {
       if (playlist) {
-        const result = await api.addYouTubePlaylist(url.trim(), collectionId || undefined);
+        const result = await api.addYouTubePlaylist(url.trim(), collection.chosen);
         setNotice(playlistNotice(result.title, result.added.length, result.existing.length));
       } else {
-        const result = await api.addYouTubeVideo(url.trim(), collectionId || undefined);
+        const result = await api.addYouTubeVideo(url.trim(), collection.chosen);
         if (result.alreadyInArchive) {
           const failed = result.source.status === "failed" ? " Its ingestion failed: retry it below." : "";
           setNotice(`Already in the archive: ${result.source.title}.${failed}`);
@@ -320,8 +321,8 @@ function YouTubeForm({ collections, onAdded }: { collections: Collection[]; onAd
             label="Into"
             noneLabel="No Collection"
             collections={collections}
-            value={collectionId}
-            onChange={setCollectionId}
+            value={collection.value}
+            onChange={collection.setValue}
           />
         </div>
       )}
@@ -341,7 +342,7 @@ function YouTubeForm({ collections, onAdded }: { collections: Collection[]; onAd
 
 function UploadForm({ collections, onUploaded }: { collections: Collection[]; onUploaded: () => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const [collectionId, setCollectionId] = useState("");
+  const collection = useCollectionChoice(collections);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -352,7 +353,7 @@ function UploadForm({ collections, onUploaded }: { collections: Collection[]; on
     setUploading(true);
     setError(null);
     try {
-      await api.uploadSource(file, collectionId || undefined);
+      await api.uploadSource(file, collection.chosen);
       if (inputRef.current) inputRef.current.value = "";
       onUploaded();
     } catch (err) {
@@ -395,8 +396,8 @@ function UploadForm({ collections, onUploaded }: { collections: Collection[]; on
             label="Into"
             noneLabel="No Collection"
             collections={collections}
-            value={collectionId}
-            onChange={setCollectionId}
+            value={collection.value}
+            onChange={collection.setValue}
           />
         </div>
       )}

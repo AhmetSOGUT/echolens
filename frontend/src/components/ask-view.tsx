@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Fragment, useEffect, useState } from "react";
 
-import { CollectionSelect } from "@/components/collections";
+import { CollectionSelect, useCollectionChoice } from "@/components/collections";
 import { YouTubePlayer, type PlayerPosition } from "@/components/youtube-player";
 import {
   api,
@@ -45,7 +45,7 @@ export function AskView() {
   const [error, setError] = useState<string | null>(null);
   const [player, setPlayer] = useState<PlayerPosition | null>(null);
   const [collections, setCollections] = useState<Collection[]>([]);
-  const [collectionId, setCollectionId] = useState("");
+  const collection = useCollectionChoice(collections);
 
   useEffect(() => {
     // Without the list, questions still search the whole archive.
@@ -68,7 +68,7 @@ export function AskView() {
     setError(null);
     setPlayer(null);
     try {
-      setAnswer(await api.ask(question, collectionId || undefined));
+      setAnswer(await api.ask(question, collection.chosen));
     } catch (err) {
       setAnswer(null);
       setError(err instanceof Error ? err.message : "Could not get an answer");
@@ -109,8 +109,8 @@ export function AskView() {
           label="Search in"
           noneLabel="The whole archive"
           collections={collections}
-          value={collectionId}
-          onChange={setCollectionId}
+          value={collection.value}
+          onChange={collection.setValue}
         />
       )}
 

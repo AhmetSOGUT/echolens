@@ -102,10 +102,14 @@ async def remove_source(pool: asyncpg.Pool, collection_id: uuid.UUID, source_id:
 
 
 async def add_source(
-    conn: "PoolConnectionProxy[asyncpg.Record]", collection_id: uuid.UUID, source_id: uuid.UUID
+    conn: "PoolConnectionProxy[asyncpg.Record]",
+    collection_id: uuid.UUID | None,
+    source_id: uuid.UUID,
 ) -> None:
-    """Put a Source in a Collection; a no-op when it is already there. Raises
-    UnknownCollection when there is no such Collection."""
+    """Put a Source in a Collection; a no-op when it is already there, or when no Collection
+    is given. Raises UnknownCollection when there is no such Collection."""
+    if collection_id is None:
+        return
     try:
         await conn.execute(
             "INSERT INTO collection_sources (collection_id, source_id) VALUES ($1, $2) "

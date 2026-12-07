@@ -1,13 +1,17 @@
 """Deleting a Source removes everything EchoLens holds about it."""
 
 from collections.abc import Sequence
+from pathlib import Path
 
 import httpx
+import pytest
 from qdrant_client import AsyncQdrantClient, models
 
 from echolens.config import Settings
+from echolens.transcription import Transcript
+from echolens.youtube import DownloadedAudio, VideoCheck
 from tests.conftest import ClientFactory, WorkerRunner
-from tests.fakes import SEARCH_TALK, FakeEmbedder, FakeTranscriber
+from tests.fakes import SEARCH_TALK, FakeEmbedder, FakeTranscriber, FakeYouTubeResolver
 
 QUESTION = "Where does Qdrant keep embeddings?"
 
@@ -24,6 +28,8 @@ async def _indexed_chunks(settings: Settings, source_id: str) -> int:
     chunks whose Source is gone, so the index is checked directly."""
     qdrant = AsyncQdrantClient(url=settings.qdrant_url)
     try:
+        if not await qdrant.collection_exists(settings.qdrant_collection):
+            return 0  # nothing was ever indexed
         result = await qdrant.count(
             settings.qdrant_collection,
             count_filter=models.Filter(
@@ -142,3 +148,74 @@ async def test_a_source_deleted_while_it_is_indexed_leaves_no_chunks_behind(
 
     assert (await client.get("/sources")).json() == []
     assert await _indexed_chunks(settings, source_id) == 0
+
+
+class _DeletingYouTube(FakeYouTubeResolver):
+    """Deletes the Source through the API once its audio is downloaded."""
+
+    def __init__(self, client: httpx.AsyncClient) -> None:
+        super().__init__()
+        self.client = client
+        self.source_id = ""
+
+    async def download_audio(
+        self, video_id: str, destination: Path, *, check: VideoCheck | None = None
+    ) -> DownloadedAudio:
+        audio = await super().download_audio(video_id, destination, check=check)
+        assert (await self.client.delete(f"/sources/{self.source_id}")).status_code == 204
+        return audio
+
+
+async def test_a_source_deleted_while_it_is_downloaded_leaves_nothing_behind(
+    settings: Settings,
+    make_client: ClientFactory,
+    run_worker: WorkerRunner,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async with make_client(settings) as client:
+        youtube = _DeletingYouTube(client)
+        started = await client.post(
+            "/sources/youtube", json={"url": "https://youtu.be/dQw4w9WgXcQ"}
+        )
+        youtube.source_id = started.json()["source"]["id"]
+        transcriber = FakeTranscriber(transcript=SEARCH_TALK)
+
+        await run_worker(transcriber, youtube=youtube)
+
+        assert (await client.get("/sources")).json() == []
+    assert transcriber.calls == []  # the deleted Source wasn't transcribed
+    assert not any(settings.uploads_dir.iterdir())
+    assert "crashed" not in caplog.text
+
+
+class _DeletingTranscriber(FakeTranscriber):
+    """Deletes the Source through the API while it is being transcribed."""
+
+    def __init__(self, client: httpx.AsyncClient, source_id: str) -> None:
+        super().__init__(transcript=SEARCH_TALK)
+        self.client = client
+        self.source_id = source_id
+
+    async def transcribe(self, media_path: Path) -> Transcript:
+        transcript = await super().transcribe(media_path)
+        assert (await self.client.delete(f"/sources/{self.source_id}")).status_code == 204
+        return transcript
+
+
+async def test_a_source_deleted_while_it_is_transcribed_leaves_nothing_behind(
+    settings: Settings,
+    make_client: ClientFactory,
+    run_worker: WorkerRunner,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    settings = settings.model_copy(update={"keep_audio": True})
+    async with make_client(settings) as client:
+        source_id = await _upload(client)
+
+        await run_worker(_DeletingTranscriber(client, source_id), settings=settings)
+
+        assert (await client.get("/sources")).json() == []
+    assert not any(settings.uploads_dir.iterdir())
+    assert not settings.kept_audio_dir.exists() or not any(settings.kept_audio_dir.iterdir())
+    assert await _indexed_chunks(settings, source_id) == 0
+    assert "crashed" not in caplog.text

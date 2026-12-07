@@ -2,7 +2,7 @@
 
 import asyncio
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from qdrant_client import AsyncQdrantClient, models
@@ -81,7 +81,7 @@ class ChunkIndex:
         vector: Sequence[float],
         *,
         limit: int,
-        source_ids: Collection[uuid.UUID] | None = None,
+        source_ids: set[uuid.UUID] | None = None,
     ) -> list[ScoredChunk]:
         """The most similar chunks, best first, from the given Sources only, or from all of
         them when `source_ids` is None. Empty until something has been indexed."""
