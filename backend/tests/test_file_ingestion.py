@@ -1,10 +1,13 @@
+import asyncio
+import uuid
 from pathlib import Path
 
+import asyncpg
 import httpx
 
 from echolens.config import Settings
 from echolens.transcription import Transcript, TranscriptionError
-from tests.conftest import FakeTranscriber, WorkerRunner
+from tests.conftest import ClientFactory, FakeTranscriber, WorkerRunner
 
 
 async def test_uploading_a_file_creates_a_source_with_a_queued_ingestion_job(
@@ -156,3 +159,90 @@ async def test_unknown_sources_and_jobs_are_not_found(client: httpx.AsyncClient)
     assert (await client.get(f"/sources/{missing}")).status_code == 404
     assert (await client.get(f"/sources/{missing}/transcript")).status_code == 404
     assert (await client.get(f"/jobs/{missing}")).status_code == 404
+
+
+async def test_audio_is_deleted_when_transcription_fails(
+    client: httpx.AsyncClient, settings: Settings, run_worker: WorkerRunner
+) -> None:
+    await client.post("/sources", files={"file": ("broken.mp3", b"x", "audio/mpeg")})
+
+    await run_worker(FakeTranscriber(error=TranscriptionError("Undecodable.")))
+
+    assert not any(settings.uploads_dir.iterdir())
+
+
+async def test_cancelled_transcription_ends_as_failed(
+    client: httpx.AsyncClient, run_worker: WorkerRunner
+) -> None:
+    started = (
+        await client.post("/sources", files={"file": ("long.mp3", b"ID3", "audio/mpeg")})
+    ).json()
+
+    await run_worker(FakeTranscriber(error=asyncio.CancelledError()))
+
+    job = (await client.get(f"/jobs/{started['job']['id']}")).json()
+    assert job["status"] == "failed"
+    assert job["error"] == "Transcription was interrupted."
+
+
+async def test_jobs_interrupted_by_a_worker_restart_are_marked_failed(
+    client: httpx.AsyncClient, settings: Settings, run_worker: WorkerRunner
+) -> None:
+    started = (
+        await client.post("/sources", files={"file": ("talk.mp3", b"ID3", "audio/mpeg")})
+    ).json()
+    # Arrange: the previous worker died mid-transcription.
+    conn = await asyncpg.connect(settings.database_url)
+    try:
+        await conn.execute(
+            "UPDATE ingestion_jobs SET status = 'transcribing' WHERE id = $1",
+            uuid.UUID(started["job"]["id"]),
+        )
+    finally:
+        await conn.close()
+
+    await run_worker(FakeTranscriber())
+
+    job = (await client.get(f"/jobs/{started['job']['id']}")).json()
+    assert job["status"] == "failed"
+    assert job["error"] == "Transcription was interrupted by a worker restart."
+
+
+async def test_upload_fails_cleanly_when_the_queue_is_unreachable(
+    settings: Settings, make_client: ClientFactory
+) -> None:
+    no_queue = settings.model_copy(update={"redis_url": "redis://127.0.0.1:1/0"})
+    async with make_client(no_queue) as client:
+        response = await client.post("/sources", files={"file": ("talk.mp3", b"ID3", "audio/mpeg")})
+        sources = (await client.get("/sources")).json()
+
+    assert response.status_code == 503
+    assert [(s["status"], s["error"]) for s in sources] == [
+        ("failed", "Could not queue the recording for transcription. Please try again.")
+    ]
+    assert not any(settings.uploads_dir.iterdir())
+
+
+async def test_oversized_uploads_are_rejected(
+    settings: Settings, make_client: ClientFactory
+) -> None:
+    small_limit = settings.model_copy(update={"max_upload_bytes": 10})
+    async with make_client(small_limit) as client:
+        response = await client.post(
+            "/sources", files={"file": ("big.mp3", b"x" * 11, "audio/mpeg")}
+        )
+        sources = (await client.get("/sources")).json()
+
+    assert response.status_code == 413
+    assert sources == []
+    assert not any(settings.uploads_dir.iterdir())
+
+
+async def test_media_sent_as_generic_binary_is_recognised_by_extension(
+    client: httpx.AsyncClient,
+) -> None:
+    response = await client.post(
+        "/sources", files={"file": ("episode.m4a", b"\x00ftypM4A", "application/octet-stream")}
+    )
+
+    assert response.status_code == 202

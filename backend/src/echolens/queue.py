@@ -23,12 +23,15 @@ class IngestionQueue:
         self._redis: ArqRedis | None = None
 
     async def enqueue(self, job_id: uuid.UUID) -> None:
+        """Queue a job. Running it twice is harmless: the worker only claims queued jobs."""
         if self._redis is None:
+            connection = redis_settings(self._settings)
+            # An upload request is waiting: fail fast rather than retry for seconds.
+            connection.conn_retries = 1
             self._redis = await create_pool(
-                redis_settings(self._settings), default_queue_name=self._settings.queue_name
+                connection, default_queue_name=self._settings.queue_name
             )
-        # The arq job id is the ingestion job id, so a job is never queued twice.
-        await self._redis.enqueue_job(INGEST_TASK, str(job_id), _job_id=str(job_id))
+        await self._redis.enqueue_job(INGEST_TASK, str(job_id))
 
     async def aclose(self) -> None:
         if self._redis is not None:

@@ -11,6 +11,8 @@ from echolens.config import Settings
 from echolens.queue import INGEST_TASK, redis_settings
 from echolens.transcribers import build_transcriber
 
+log = logging.getLogger(__name__)
+
 # Transcribing a multi-hour recording on CPU can take a long time.
 JOB_TIMEOUT_SECONDS = 6 * 60 * 60
 
@@ -34,6 +36,9 @@ def build_worker(
         if owns_resources:
             ctx["pool"] = await db.create_pool(settings.database_url)
             ctx["transcriber"] = build_transcriber(settings)
+        # A single worker runs at a time, so anything still transcribing was orphaned.
+        if failed := await ingestion.fail_interrupted_jobs(ctx["pool"]):
+            log.warning("marked %d interrupted ingestion job(s) as failed", failed)
 
     async def on_shutdown(ctx: dict[Any, Any]) -> None:
         if owns_resources:

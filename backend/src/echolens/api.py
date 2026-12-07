@@ -3,6 +3,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
 
+import anyio
 import asyncpg
 from fastapi import FastAPI, HTTPException, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,7 +14,20 @@ from echolens.config import Settings
 from echolens.ingestion import IngestionJob, JobStatus, Source, SourceKind
 from echolens.queue import IngestionQueue
 from echolens.readiness import check_dependencies
-from echolens.uploads import UploadRejected, store_upload
+from echolens.uploads import (
+    EmptyUpload,
+    FileUploadAdapter,
+    NotMedia,
+    SourceAdapter,
+    UploadRejected,
+    UploadTooLarge,
+)
+
+_REJECTION_STATUS: dict[type[UploadRejected], int] = {
+    NotMedia: status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+    UploadTooLarge: status.HTTP_413_CONTENT_TOO_LARGE,
+    EmptyUpload: status.HTTP_422_UNPROCESSABLE_CONTENT,
+}
 
 
 class SourceOut(BaseModel):
@@ -70,6 +84,10 @@ def _queue(request: Request) -> IngestionQueue:
     return ingestion_queue
 
 
+def _not_found(what: str) -> HTTPException:
+    return HTTPException(status.HTTP_404_NOT_FOUND, f"{what} not found.")
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
 
@@ -105,25 +123,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         return {"status": "ready" if is_ready else "not_ready", "checks": checks}
 
+    async def start_ingestion(request: Request, adapter: SourceAdapter) -> IngestionStarted:
+        """Fetch a Source's media, record it and queue its ingestion job."""
+        pool = _pool(request)
+        source_id = uuid.uuid4()
+        try:
+            media = await adapter.fetch(source_id, settings.uploads_dir)
+        except UploadRejected as exc:
+            raise HTTPException(_REJECTION_STATUS[type(exc)], str(exc)) from exc
+
+        try:
+            source, job = await ingestion.create_source(
+                pool, source_id=source_id, kind=media.kind, title=media.title, media_path=media.path
+            )
+        except BaseException:
+            await anyio.Path(media.path).unlink(missing_ok=True)
+            raise
+
+        try:
+            await _queue(request).enqueue(job.id)
+        except Exception as exc:
+            await ingestion.fail_job(pool, job.id, ingestion.QUEUE_FAILED)
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE, ingestion.QUEUE_FAILED
+            ) from exc
+        return IngestionStarted(source=SourceOut.of(source), job=JobOut.of(job))
+
     @app.post("/sources", status_code=status.HTTP_202_ACCEPTED)
     async def add_upload(request: Request, file: UploadFile) -> IngestionStarted:
         """Upload an audio or video file; it is transcribed in the background."""
-        source_id = uuid.uuid4()
-        try:
-            title, media_path = await store_upload(
-                file,
-                source_id=source_id,
-                uploads_dir=settings.uploads_dir,
-                max_bytes=settings.max_upload_bytes,
-            )
-        except UploadRejected as exc:
-            raise HTTPException(exc.status_code, exc.detail) from exc
-
-        source, job = await ingestion.create_source(
-            _pool(request), source_id=source_id, kind="upload", title=title, media_path=media_path
+        return await start_ingestion(
+            request, FileUploadAdapter(file, max_bytes=settings.max_upload_bytes)
         )
-        await _queue(request).enqueue(job.id)
-        return IngestionStarted(source=SourceOut.of(source), job=JobOut.of(job))
 
     @app.get("/sources")
     async def list_sources(request: Request) -> list[SourceOut]:
@@ -133,14 +164,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def get_source(request: Request, source_id: uuid.UUID) -> SourceOut:
         source = await ingestion.get_source(_pool(request), source_id)
         if source is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Source not found.")
+            raise _not_found("Source")
         return SourceOut.of(source)
 
     @app.get("/sources/{source_id}/transcript")
     async def get_transcript(request: Request, source_id: uuid.UUID) -> TranscriptOut:
         source = await ingestion.get_source(_pool(request), source_id)
         if source is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Source not found.")
+            raise _not_found("Source")
         segments = await ingestion.get_segments(_pool(request), source_id)
         return TranscriptOut(
             source_id=source.id,
@@ -152,7 +183,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def get_job(request: Request, job_id: uuid.UUID) -> JobOut:
         job = await ingestion.get_job(_pool(request), job_id)
         if job is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Job not found.")
+            raise _not_found("Job")
         return JobOut.of(job)
 
     return app

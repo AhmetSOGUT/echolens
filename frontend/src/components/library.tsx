@@ -19,6 +19,9 @@ const isInProgress = (s: Source) => s.status === "queued" || s.status === "trans
 export function Library() {
   const [sources, setSources] = useState<Source[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Counts finished refreshes, so polling continues even when a refresh changes nothing
+  // (e.g. the same error twice in a row).
+  const [refreshes, setRefreshes] = useState(0);
 
   const refresh = useCallback(async () => {
     try {
@@ -26,19 +29,20 @@ export function Library() {
       setLoadError(null);
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : "Could not load sources");
+    } finally {
+      setRefreshes((n) => n + 1);
     }
   }, []);
 
-  // Load immediately on mount, then keep polling while anything is still being ingested
-  // (or while the first load keeps failing). Each refresh changes `sources`/`loadError`,
-  // which schedules the next one.
+  // Load immediately on mount, then poll while anything is still being ingested or the
+  // last load failed. Each finished refresh schedules the next one.
   const inProgress = sources?.some(isInProgress) ?? false;
+  const keepPolling = refreshes === 0 || inProgress || loadError !== null;
   useEffect(() => {
-    const firstLoad = sources === null && loadError === null;
-    if (!firstLoad && !inProgress && sources !== null) return;
-    const timer = setTimeout(refresh, firstLoad ? 0 : POLL_INTERVAL_MS);
+    if (!keepPolling) return;
+    const timer = setTimeout(refresh, refreshes === 0 ? 0 : POLL_INTERVAL_MS);
     return () => clearTimeout(timer);
-  }, [inProgress, sources, loadError, refresh]);
+  }, [refreshes, keepPolling, refresh]);
 
   return (
     <div className="w-full space-y-6">

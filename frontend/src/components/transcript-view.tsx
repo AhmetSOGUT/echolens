@@ -50,8 +50,8 @@ export function TranscriptView({ sourceId }: { sourceId: string }) {
           <ol className="space-y-3">
             {state.transcript.segments.map((segment, i) => (
               <li key={i} className="flex gap-4">
-                <span className="w-16 shrink-0 pt-0.5 text-right font-mono text-sm text-sky-700 dark:text-sky-400">
-                  {formatTimestamp(segment.start_seconds)}
+                <span className="w-32 shrink-0 pt-0.5 text-right font-mono text-sm text-sky-700 dark:text-sky-400">
+                  {formatTimestamp(segment.start_seconds)}–{formatTimestamp(segment.end_seconds)}
                 </span>
                 <p className="leading-7 text-zinc-800 dark:text-zinc-200">{segment.text}</p>
               </li>

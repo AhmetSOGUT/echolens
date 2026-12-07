@@ -44,6 +44,7 @@ services:
       ECHOLENS_DATABASE_URL: postgresql://echolens:echolens@postgres:5432/echolens
       ECHOLENS_QDRANT_URL: http://qdrant:6333
       ECHOLENS_REDIS_URL: redis://redis:6379/0
+      ECHOLENS_DATA_DIR: /data
     volumes:
       - media-data:/data
       - model-cache:/models

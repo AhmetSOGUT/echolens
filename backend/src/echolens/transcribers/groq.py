@@ -6,9 +6,15 @@ from typing import Any
 import anyio
 import httpx
 
-from echolens.transcription import Segment, Transcript, TranscriptionError
+from echolens.transcription import (
+    Transcript,
+    TranscriptionError,
+    TranscriptionRateLimited,
+    TranscriptSegment,
+)
 
 API_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+MAX_FILE_BYTES = 25 * 1024 * 1024
 
 # Groq's verbose_json reports languages by name; EchoLens stores ISO 639-1 codes.
 _LANGUAGE_CODES = {
@@ -31,7 +37,7 @@ _LANGUAGE_CODES = {
 def _language_code(name: str | None) -> str | None:
     if not name:
         return None
-    return _LANGUAGE_CODES.get(name.lower(), name.lower())
+    return _LANGUAGE_CODES.get(name.lower())
 
 
 class GroqWhisperTranscriber:
@@ -41,7 +47,10 @@ class GroqWhisperTranscriber:
         self._timeout = timeout_seconds
 
     async def transcribe(self, media_path: Path) -> Transcript:
-        audio = await anyio.Path(media_path).read_bytes()
+        path = anyio.Path(media_path)
+        if (await path.stat()).st_size > MAX_FILE_BYTES:
+            raise TranscriptionError("The file is larger than Groq's 25 MB upload limit.")
+        audio = await path.read_bytes()
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
                 response = await client.post(
@@ -58,9 +67,9 @@ class GroqWhisperTranscriber:
             raise TranscriptionError(f"Could not reach Groq: {type(exc).__name__}.") from exc
 
         if response.status_code == 413:
-            raise TranscriptionError("The file is larger than Groq's upload limit.")
+            raise TranscriptionError("The file is larger than Groq's 25 MB upload limit.")
         if response.status_code == 429:
-            raise TranscriptionError("Groq's rate limit was reached. Try again later.")
+            raise TranscriptionRateLimited("Groq's rate limit was reached. Try again later.")
         if response.status_code >= 400:
             raise TranscriptionError(f"Groq rejected the file (HTTP {response.status_code}).")
 
@@ -68,7 +77,7 @@ class GroqWhisperTranscriber:
         return Transcript(
             language=_language_code(body.get("language")),
             segments=[
-                Segment(float(s["start"]), float(s["end"]), str(s["text"]).strip())
+                TranscriptSegment(float(s["start"]), float(s["end"]), str(s["text"]).strip())
                 for s in body.get("segments", [])
                 if str(s["text"]).strip()
             ],

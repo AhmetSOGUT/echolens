@@ -6,7 +6,11 @@ from typing import Any
 
 import anyio
 
-from echolens.transcription import Segment, Transcript, TranscriptionError
+from echolens.transcription import (
+    Transcript,
+    TranscriptionError,
+    TranscriptSegment,
+)
 
 
 class FasterWhisperTranscriber:
@@ -38,7 +42,7 @@ class FasterWhisperTranscriber:
         try:
             segments, info = model.transcribe(str(media_path), vad_filter=True)
             collected = [
-                Segment(float(s.start), float(s.end), s.text.strip())
+                TranscriptSegment(float(s.start), float(s.end), s.text.strip())
                 for s in segments
                 if s.text.strip()
             ]

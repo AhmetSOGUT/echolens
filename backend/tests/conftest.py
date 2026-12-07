@@ -11,7 +11,7 @@ from echolens import db
 from echolens.api import create_app
 from echolens.config import Settings
 from echolens.readiness import check_dependencies
-from echolens.transcription import Segment, Transcriber, Transcript
+from echolens.transcription import Transcriber, Transcript, TranscriptSegment
 from echolens.worker import build_worker
 
 ClientFactory = Callable[[Settings], AbstractAsyncContextManager[httpx.AsyncClient]]
@@ -58,6 +58,20 @@ def _test_database(_services_are_running: None) -> str:
     return _with_database(admin_url, TEST_DATABASE)
 
 
+async def _truncate_tables(database_url: str) -> None:
+    conn = await asyncpg.connect(database_url)
+    try:
+        tables = await conn.fetch(
+            "SELECT tablename FROM pg_tables WHERE schemaname = 'public' "
+            "AND tablename <> 'schema_migrations'"
+        )
+        if tables:
+            names = ", ".join(f'"{t["tablename"]}"' for t in tables)
+            await conn.execute(f"TRUNCATE {names} CASCADE")
+    finally:
+        await conn.close()
+
+
 @pytest.fixture
 async def settings(_test_database: str, tmp_path: Path) -> AsyncIterator[Settings]:
     """Settings for the real services, isolated from development data: own database,
@@ -69,18 +83,9 @@ async def settings(_test_database: str, tmp_path: Path) -> AsyncIterator[Setting
         data_dir=tmp_path / "data",
         queue_name=f"echolens-test-{tmp_path.name}",
     )
+    await _truncate_tables(settings.database_url)  # a crashed earlier run may have left rows
     yield settings
-    conn = await asyncpg.connect(settings.database_url)
-    try:
-        tables = await conn.fetch(
-            "SELECT tablename FROM pg_tables WHERE schemaname = 'public' "
-            "AND tablename <> 'schema_migrations'"
-        )
-        if tables:
-            names = ", ".join(f'"{t["tablename"]}"' for t in tables)
-            await conn.execute(f"TRUNCATE {names} CASCADE")
-    finally:
-        await conn.close()
+    await _truncate_tables(settings.database_url)
 
 
 @pytest.fixture
@@ -117,8 +122,8 @@ class FakeTranscriber:
         self.transcript = transcript or Transcript(
             language="en",
             segments=[
-                Segment(0.0, 4.2, "Welcome to the show."),
-                Segment(4.2, 9.8, "Today we talk about retrieval augmented generation."),
+                TranscriptSegment(0.0, 4.2, "Welcome to the show."),
+                TranscriptSegment(4.2, 9.8, "Today we talk about retrieval augmented generation."),
             ],
         )
         self.error = error
