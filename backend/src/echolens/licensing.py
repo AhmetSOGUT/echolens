@@ -28,6 +28,7 @@ class LicenseRejected(Exception):
 
 
 def is_creative_commons(license: str | None) -> bool:
+    """Whether a license, as the platform reports it, is a Creative Commons one."""
     return license is not None and "creative commons" in license.lower()
 
 
@@ -49,4 +50,5 @@ def check_license(video: VideoMetadata, policy: LicensePolicy) -> None:
 
 
 def _describe(license: str | None) -> str:
+    """The license as a sentence fragment: “under …”."""
     return f"under “{license}”" if license else "under the standard YouTube license"

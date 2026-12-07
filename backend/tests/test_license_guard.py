@@ -9,10 +9,9 @@ import httpx
 from echolens.config import Settings
 from echolens.youtube import Playlist, playlist_url
 from tests.conftest import ClientFactory, WorkerRunner
-from tests.fakes import FakeTranscriber, FakeYouTubeResolver
+from tests.fakes import CC_BY, FakeTranscriber, FakeYouTubeResolver
 
 VIDEO_URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
-CC_BY = "Creative Commons Attribution license (reuse allowed)"
 STANDARD = None  # YouTube reports no license for its standard one
 PLAYLIST_ID = "PLmixedLicenses"
 CC_VIDEO = "ccVideo0001"
@@ -31,7 +30,7 @@ async def test_warn_policy_ingests_a_non_cc_video_with_a_visible_warning(
 ) -> None:
     source_id = await _add(client)
 
-    await run_worker(FakeTranscriber(), youtube=FakeYouTubeResolver(license=None))
+    await run_worker(FakeTranscriber(), youtube=FakeYouTubeResolver(license=STANDARD))
 
     source = (await client.get(f"/sources/{source_id}")).json()
     assert source["status"] == "ready"

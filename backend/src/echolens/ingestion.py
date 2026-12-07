@@ -439,6 +439,7 @@ async def _download(
 async def _record_video(
     conn: "PoolConnectionProxy[asyncpg.Record]", source_id: uuid.UUID, video: VideoMetadata
 ) -> None:
+    """Store a YouTube Source's video metadata, its license included."""
     await conn.execute(
         "UPDATE sources SET title = $2, video_id = $3, url = $4, channel = $5, "
         "description = $6, published_on = $7, duration_seconds = $8, license = $9 "
