@@ -1,0 +1,124 @@
+"use client";
+
+import Link from "next/link";
+import { Fragment, useState } from "react";
+
+import { api, formatTimestamp, timestampHref, type Answer } from "@/lib/api";
+
+/** Render the answer's [n] markers as links to their Citations. */
+function AnswerText({ text }: { text: string }) {
+  const parts = text.split(/(\[\d+\])/);
+  return (
+    <p className="leading-7 text-zinc-800 dark:text-zinc-200">
+      {parts.map((part, i) => {
+        const marker = /^\[(\d+)\]$/.exec(part);
+        if (!marker) return <Fragment key={i}>{part}</Fragment>;
+        return (
+          <a
+            key={i}
+            href={`#citation-${marker[1]}`}
+            className="mx-0.5 align-super text-xs font-medium text-sky-700 hover:underline dark:text-sky-400"
+          >
+            [{marker[1]}]
+          </a>
+        );
+      })}
+    </p>
+  );
+}
+
+export function AskView() {
+  const [question, setQuestion] = useState("");
+  const [asking, setAsking] = useState(false);
+  const [answer, setAnswer] = useState<Answer | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!question.trim()) return;
+    setAsking(true);
+    setError(null);
+    try {
+      setAnswer(await api.ask(question));
+    } catch (err) {
+      setAnswer(null);
+      setError(err instanceof Error ? err.message : "Could not get an answer");
+    } finally {
+      setAsking(false);
+    }
+  }
+
+  return (
+    <div className="w-full space-y-6">
+      <Link href="/" className="text-sm text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100">
+        ← All sources
+      </Link>
+      <h1 className="text-3xl font-semibold tracking-tight">Ask the archive</h1>
+      <form onSubmit={submit} className="flex flex-col gap-3 sm:flex-row">
+        <label htmlFor="question" className="sr-only">
+          Question
+        </label>
+        <input
+          id="question"
+          value={question}
+          onChange={(e) => setQuestion(e.target.value)}
+          placeholder="What did they say about…?"
+          maxLength={2000}
+          className="flex-1 rounded-md border border-zinc-300 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-950"
+        />
+        <button
+          type="submit"
+          disabled={asking || !question.trim()}
+          className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
+        >
+          {asking ? "Searching…" : "Ask"}
+        </button>
+      </form>
+
+      {error && <p className="text-red-600">{error}</p>}
+
+      {answer && (
+        <section aria-live="polite" className="space-y-6">
+          {answer.found ? (
+            <AnswerText text={answer.answer} />
+          ) : (
+            <p className="rounded-md bg-zinc-100 px-4 py-3 text-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
+              {answer.answer}
+            </p>
+          )}
+          {answer.citations.length > 0 && (
+            <div className="space-y-3">
+              <h2 className="text-sm font-medium uppercase tracking-wide text-zinc-500">Citations</h2>
+              <ol className="space-y-3">
+                {answer.citations.map((c) => (
+                  <li
+                    key={c.number}
+                    id={`citation-${c.number}`}
+                    className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800"
+                  >
+                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+                      <span className="font-medium text-sky-700 dark:text-sky-400">[{c.number}]</span>
+                      <span className="font-medium text-zinc-900 dark:text-zinc-100">
+                        {c.source_title}
+                      </span>
+                      <Link
+                        href={timestampHref(c.source_id, c.start_seconds)}
+                        className="font-mono text-sky-700 hover:underline dark:text-sky-400"
+                      >
+                        {formatTimestamp(c.start_seconds)}–{formatTimestamp(c.end_seconds)}
+                      </Link>
+                      <span className="text-zinc-400">score {c.score.toFixed(2)}</span>
+                    </div>
+                    <blockquote className="mt-2 border-l-2 border-zinc-200 pl-3 text-zinc-700 dark:border-zinc-700 dark:text-zinc-300">
+                      {c.quote}
+                    </blockquote>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}

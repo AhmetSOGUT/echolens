@@ -7,7 +7,9 @@ from typing import Any
 from arq.worker import Worker, func
 
 from echolens import db, ingestion
+from echolens.chunk_index import ChunkIndex
 from echolens.config import Settings
+from echolens.embedders import build_embedder
 from echolens.queue import INGEST_TASK, redis_settings
 from echolens.transcribers import build_transcriber
 
@@ -18,7 +20,13 @@ JOB_TIMEOUT_SECONDS = 6 * 60 * 60
 
 
 async def ingest(ctx: dict[str, Any], job_id: str) -> None:
-    await ingestion.run_ingestion(ctx["pool"], uuid.UUID(job_id), ctx["transcriber"])
+    await ingestion.run_ingestion(
+        ctx["pool"],
+        uuid.UUID(job_id),
+        transcriber=ctx["transcriber"],
+        embedder=ctx["embedder"],
+        index=ctx["index"],
+    )
 
 
 def build_worker(
@@ -26,8 +34,8 @@ def build_worker(
 ) -> Worker:
     """An arq worker for the ingestion queue.
 
-    Without `context` (a pool and a transcriber), it opens its own database pool and
-    builds the configured transcriber.
+    Without `context` (a pool, a transcriber and an embedder), it opens its own database
+    pool and builds the configured providers. The chunk index always comes from `settings`.
     """
     owns_resources = context is None
 
@@ -36,11 +44,14 @@ def build_worker(
         if owns_resources:
             ctx["pool"] = await db.create_pool(settings.database_url)
             ctx["transcriber"] = build_transcriber(settings)
+            ctx["embedder"] = build_embedder(settings)
+        ctx["index"] = ChunkIndex(url=settings.qdrant_url, collection=settings.qdrant_collection)
         # A single worker runs at a time, so anything still transcribing was orphaned.
         if failed := await ingestion.fail_interrupted_jobs(ctx["pool"]):
             log.warning("marked %d interrupted ingestion job(s) as failed", failed)
 
     async def on_shutdown(ctx: dict[Any, Any]) -> None:
+        await ctx["index"].close()
         if owns_resources:
             await ctx["pool"].close()
 

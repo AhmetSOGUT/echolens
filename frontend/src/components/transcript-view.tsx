@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
-import { api, formatTimestamp, type Source, type Transcript } from "@/lib/api";
+import { api, formatTimestamp, segmentAnchor, type Source, type Transcript } from "@/lib/api";
 
 type State =
   | { kind: "loading" }
@@ -31,6 +31,12 @@ export function TranscriptView({ sourceId }: { sourceId: string }) {
     };
   }, [sourceId]);
 
+  // A Citation links to `#t-<seconds>`; the segment only exists once the transcript loads.
+  useEffect(() => {
+    if (state.kind !== "loaded" || !window.location.hash) return;
+    document.getElementById(window.location.hash.slice(1))?.scrollIntoView({ block: "center" });
+  }, [state.kind]);
+
   return (
     <div className="w-full space-y-6">
       <Link href="/" className="text-sm text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100">
@@ -49,7 +55,11 @@ export function TranscriptView({ sourceId }: { sourceId: string }) {
           </header>
           <ol className="space-y-3">
             {state.transcript.segments.map((segment, i) => (
-              <li key={i} className="flex gap-4">
+              <li
+                key={i}
+                id={segmentAnchor(segment.start_seconds)}
+                className="-mx-3 flex gap-4 rounded-md px-3 py-1 target:bg-amber-100 dark:target:bg-amber-950"
+              >
                 <span className="w-32 shrink-0 pt-0.5 text-right font-mono text-sm text-sky-700 dark:text-sky-400">
                   {formatTimestamp(segment.start_seconds)}–{formatTimestamp(segment.end_seconds)}
                 </span>
