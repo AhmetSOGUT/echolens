@@ -1,0 +1,133 @@
+"""Deterministic stand-ins for the external providers, shared by the tests and the
+end-to-end server."""
+
+import hashlib
+import math
+import re
+from collections.abc import Sequence
+from datetime import date
+from pathlib import Path
+
+from echolens.generation import CitableChunk, GeneratedAnswer
+from echolens.ingestion import VideoMetadata
+from echolens.transcription import Transcript, TranscriptSegment
+from echolens.youtube import DownloadedAudio, VideoUnavailable, watch_url
+
+# A three-minute talk, one sentence every 15 seconds.
+_SENTENCES = [
+    "Welcome back to the show.",
+    "Our guest today builds search engines.",
+    "We start with a quick history of databases.",
+    "Relational systems ruled for decades.",
+    "Then came document stores and key value stores.",
+    "Machine learning changed what search means.",
+    "Text is now turned into vectors.",
+    "Similar meanings end up close together.",
+    "That is the idea behind semantic search.",
+    "Qdrant keeps those embeddings in collections.",
+    "Each point carries a payload with metadata.",
+    "Thanks for listening, see you next week.",
+]
+SEARCH_TALK = Transcript(
+    language="en",
+    segments=[
+        TranscriptSegment(i * 15.0, (i + 1) * 15.0, text) for i, text in enumerate(_SENTENCES)
+    ],
+)
+
+
+class FakeTranscriber:
+    """Deterministic stand-in for Whisper: returns a fixed Transcript, or raises a given error."""
+
+    def __init__(
+        self, transcript: Transcript | None = None, error: Exception | None = None
+    ) -> None:
+        self.transcript = transcript or Transcript(
+            language="en",
+            segments=[
+                TranscriptSegment(0.0, 4.2, "Welcome to the show."),
+                TranscriptSegment(4.2, 9.8, "Today we talk about retrieval augmented generation."),
+            ],
+        )
+        self.error = error
+        self.calls: list[Path] = []
+
+    async def transcribe(self, media_path: Path) -> Transcript:
+        self.calls.append(media_path)
+        if self.error:
+            raise self.error
+        return self.transcript
+
+
+class FakeYouTubeResolver:
+    """Stand-in for yt-dlp: "downloads" a few bytes of audio for any video id and describes
+    every video the same way, unless told the video is unavailable."""
+
+    def __init__(self, *, unavailable: str | None = None) -> None:
+        self.unavailable = unavailable
+        self.calls: list[str] = []
+
+    async def download_audio(self, video_id: str, destination: Path) -> DownloadedAudio:
+        self.calls.append(video_id)
+        if self.unavailable:
+            raise VideoUnavailable(self.unavailable)
+        path = destination.with_name(f"{destination.name}.webm")
+        path.write_bytes(b"fake-opus-audio")
+        return DownloadedAudio(
+            path=path,
+            metadata=VideoMetadata(
+                video_id=video_id,
+                url=watch_url(video_id),
+                title="Search engines, explained",
+                channel="The Search Show",
+                description="A conversation about how search works.",
+                published_on=date(2024, 3, 15),
+                duration_seconds=180.0,
+                license="Creative Commons Attribution license (reuse allowed)",
+            ),
+        )
+
+
+class FakeEmbedder:
+    """Deterministic stand-in for bge-m3: a hashed bag of words, so texts that share words
+    are similar and texts that share none score 0."""
+
+    DIMENSION = 4096
+
+    def __init__(self, *, error: Exception | None = None) -> None:
+        self.error = error
+
+    def _vector(self, text: str) -> list[float]:
+        vector = [0.0] * self.DIMENSION
+        for word in re.findall(r"\w+", text.lower()):
+            bucket = int(hashlib.md5(word.encode()).hexdigest(), 16) % self.DIMENSION
+            vector[bucket] += 1.0
+        norm = math.sqrt(sum(v * v for v in vector)) or 1.0
+        return [v / norm for v in vector]
+
+    async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        if self.error:
+            raise self.error
+        return [self._vector(t) for t in texts]
+
+    async def embed_query(self, text: str) -> list[float]:
+        return self._vector(text)
+
+
+class FakeGenerator:
+    """Deterministic stand-in for the LLM: answers from the top passage and cites it, or
+    reports that the passages don't answer the question."""
+
+    def __init__(self, *, found: bool = True, error: Exception | None = None) -> None:
+        self.found = found
+        self.error = error
+        self.calls: list[tuple[str, list[CitableChunk]]] = []
+
+    async def answer(self, question: str, passages: list[CitableChunk]) -> GeneratedAnswer:
+        self.calls.append((question, passages))
+        if self.error:
+            raise self.error
+        if not self.found:
+            return GeneratedAnswer(found=False, text="", cited=[])
+        top = passages[0]
+        return GeneratedAnswer(found=True, text=f"{top.text} [{top.number}]", cited=[top.number])

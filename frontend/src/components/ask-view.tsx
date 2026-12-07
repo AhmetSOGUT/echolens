@@ -3,7 +3,10 @@
 import Link from "next/link";
 import { Fragment, useState } from "react";
 
-import { api, formatTimestamp, timestampHref, type Answer } from "@/lib/api";
+import { YouTubePlayer, type PlayerPosition } from "@/components/youtube-player";
+import { api, formatTimestamp, timestampHref, type Answer, type Citation } from "@/lib/api";
+
+const TIMESTAMP_CLASS = "font-mono text-sky-700 hover:underline dark:text-sky-400";
 
 /** Render the answer's [n] markers as links to their Citations. */
 function AnswerText({ text }: { text: string }) {
@@ -32,12 +35,23 @@ export function AskView() {
   const [asking, setAsking] = useState(false);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [player, setPlayer] = useState<PlayerPosition | null>(null);
+
+  function play(citation: Citation, videoId: string) {
+    setPlayer((previous) => ({
+      videoId,
+      title: citation.source_title,
+      seconds: citation.start_seconds,
+      seek: (previous?.seek ?? 0) + 1,
+    }));
+  }
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!question.trim()) return;
     setAsking(true);
     setError(null);
+    setPlayer(null);
     try {
       setAnswer(await api.ask(question));
     } catch (err) {
@@ -86,6 +100,7 @@ export function AskView() {
               {answer.answer}
             </p>
           )}
+          {player && <YouTubePlayer position={player} />}
           {answer.citations.length > 0 && (
             <div className="space-y-3">
               <h2 className="text-sm font-medium uppercase tracking-wide text-zinc-500">Citations</h2>
@@ -96,19 +111,7 @@ export function AskView() {
                     id={`citation-${c.number}`}
                     className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800"
                   >
-                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
-                      <span className="font-medium text-sky-700 dark:text-sky-400">[{c.number}]</span>
-                      <span className="font-medium text-zinc-900 dark:text-zinc-100">
-                        {c.source_title}
-                      </span>
-                      <Link
-                        href={timestampHref(c.source_id, c.start_seconds)}
-                        className="font-mono text-sky-700 hover:underline dark:text-sky-400"
-                      >
-                        {formatTimestamp(c.start_seconds)}–{formatTimestamp(c.end_seconds)}
-                      </Link>
-                      <span className="text-zinc-400">score {c.score.toFixed(2)}</span>
-                    </div>
+                    <CitationHeader citation={c} onPlay={play} />
                     <blockquote className="mt-2 border-l-2 border-zinc-200 pl-3 text-zinc-700 dark:border-zinc-700 dark:text-zinc-300">
                       {c.quote}
                     </blockquote>
@@ -119,6 +122,47 @@ export function AskView() {
           )}
         </section>
       )}
+    </div>
+  );
+}
+
+/** A Citation's Source and Timestamp. A video's Timestamp seeks the embedded player; any other
+ * Timestamp opens the transcript at that segment. */
+function CitationHeader({
+  citation: c,
+  onPlay,
+}: {
+  citation: Citation;
+  onPlay: (citation: Citation, videoId: string) => void;
+}) {
+  const span = `${formatTimestamp(c.start_seconds)}–${formatTimestamp(c.end_seconds)}`;
+  const transcriptHref = timestampHref(c.source_id, c.start_seconds);
+  const videoId = c.video_id;
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+      <span className="font-medium text-sky-700 dark:text-sky-400">[{c.number}]</span>
+      <span className="font-medium text-zinc-900 dark:text-zinc-100">{c.source_title}</span>
+      {c.channel && <span className="text-zinc-500">{c.channel}</span>}
+      {videoId ? (
+        <>
+          <button
+            type="button"
+            onClick={() => onPlay(c, videoId)}
+            aria-label={`Play ${c.source_title} from ${formatTimestamp(c.start_seconds)}`}
+            className={TIMESTAMP_CLASS}
+          >
+            ▶ {span}
+          </button>
+          <Link href={transcriptHref} className="text-zinc-500 hover:underline">
+            transcript
+          </Link>
+        </>
+      ) : (
+        <Link href={transcriptHref} className={TIMESTAMP_CLASS}>
+          {span}
+        </Link>
+      )}
+      <span className="text-zinc-400">score {c.score.toFixed(2)}</span>
     </div>
   );
 }

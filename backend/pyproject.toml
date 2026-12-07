@@ -13,6 +13,7 @@ dependencies = [
     "redis>=5.2",
     "arq>=0.26",
     "python-multipart>=0.0.20",
+    "yt-dlp>=2025.1",
 ]
 
 [project.optional-dependencies]
@@ -61,5 +62,5 @@ packages = ["echolens"]
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["faster_whisper", "fastembed", "fastembed.*"]
+module = ["faster_whisper", "fastembed", "fastembed.*", "yt_dlp", "yt_dlp.*"]
 ignore_missing_imports = true

@@ -2,14 +2,28 @@ export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000
 
 export type JobStatus = "queued" | "transcribing" | "indexing" | "ready" | "failed";
 
+export type SourceKind = "upload" | "youtube";
+
+/** What YouTube says about a video Source. */
+export type Video = {
+  video_id: string;
+  url: string;
+  channel: string;
+  description: string;
+  published_on: string | null;
+  duration_seconds: number | null;
+  license: string;
+};
+
 export type Source = {
   id: string;
-  kind: "upload";
+  kind: SourceKind;
   title: string;
   language: string | null;
   status: JobStatus;
   error: string | null;
   created_at: string;
+  video: Video | null;
 };
 
 export type Segment = {
@@ -28,6 +42,11 @@ export type Citation = {
   number: number;
   source_id: string;
   source_title: string;
+  source_kind: SourceKind;
+  /** Video Sources only. */
+  channel: string | null;
+  /** Video Sources only: the embedded player seeks within this video. */
+  video_id: string | null;
   start_seconds: number;
   end_seconds: number;
   quote: string;
@@ -67,6 +86,12 @@ export const api = {
     form.append("file", file);
     return request<{ source: Source }>("/sources", { method: "POST", body: form });
   },
+  addYouTubeVideo: (url: string) =>
+    request<{ source: Source }>("/sources/youtube", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    }),
   ask: (question: string) =>
     request<Answer>("/ask", {
       method: "POST",
@@ -86,6 +111,12 @@ export function segmentAnchor(seconds: number): string {
 /** A link to the transcript, scrolled to the segment that starts at `seconds`. */
 export function timestampHref(sourceId: string, seconds: number): string {
   return `/sources/${sourceId}#${segmentAnchor(seconds)}`;
+}
+
+/** The embedded YouTube player for `videoId`, starting (and playing) at `seconds`. */
+export function youtubeEmbedUrl(videoId: string, seconds: number): string {
+  const params = new URLSearchParams({ start: String(Math.floor(seconds)), autoplay: "1", rel: "0" });
+  return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?${params}`;
 }
 
 export function formatTimestamp(totalSeconds: number): string {

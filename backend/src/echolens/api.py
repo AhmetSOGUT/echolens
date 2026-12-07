@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import date, datetime
 
 import anyio
 import asyncpg
@@ -16,7 +16,7 @@ from echolens.embedders import build_embedder
 from echolens.embedding import Embedder, EmbeddingError
 from echolens.generation import AnswerGenerator, GenerationError
 from echolens.generators import build_generator
-from echolens.ingestion import IngestionJob, JobStatus, Source, SourceKind
+from echolens.ingestion import IngestionJob, JobStatus, Source, SourceKind, VideoMetadata
 from echolens.queue import IngestionQueue
 from echolens.readiness import check_dependencies
 from echolens.uploads import (
@@ -24,15 +24,34 @@ from echolens.uploads import (
     FileUploadAdapter,
     NotMedia,
     SourceAdapter,
-    UploadRejected,
+    SourceRejected,
     UploadTooLarge,
 )
+from echolens.youtube import (
+    NotAYouTubeVideo,
+    VideoUnavailable,
+    YouTubeAdapter,
+    YouTubeResolver,
+    YtDlpResolver,
+)
 
-_REJECTION_STATUS: dict[type[UploadRejected], int] = {
+_REJECTION_STATUS: dict[type[SourceRejected], int] = {
     NotMedia: status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
     UploadTooLarge: status.HTTP_413_CONTENT_TOO_LARGE,
     EmptyUpload: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    NotAYouTubeVideo: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    VideoUnavailable: status.HTTP_422_UNPROCESSABLE_CONTENT,
 }
+
+
+class VideoOut(BaseModel):
+    video_id: str
+    url: str
+    channel: str
+    description: str
+    published_on: date | None
+    duration_seconds: float | None
+    license: str
 
 
 class SourceOut(BaseModel):
@@ -43,10 +62,34 @@ class SourceOut(BaseModel):
     status: JobStatus
     error: str | None
     created_at: datetime
+    video: VideoOut | None
 
     @classmethod
     def of(cls, source: Source) -> "SourceOut":
-        return cls(**source.__dict__)
+        return cls(
+            id=source.id,
+            kind=source.kind,
+            title=source.title,
+            language=source.language,
+            status=source.status,
+            error=source.error,
+            created_at=source.created_at,
+            video=_video_out(source.video),
+        )
+
+
+def _video_out(video: VideoMetadata | None) -> VideoOut | None:
+    if video is None:
+        return None
+    return VideoOut(
+        video_id=video.video_id,
+        url=video.url,
+        channel=video.channel,
+        description=video.description,
+        published_on=video.published_on,
+        duration_seconds=video.duration_seconds,
+        license=video.license,
+    )
 
 
 class JobOut(BaseModel):
@@ -79,6 +122,10 @@ class TranscriptOut(BaseModel):
     segments: list[SegmentOut]
 
 
+class YouTubeIn(BaseModel):
+    url: str = Field(min_length=1, max_length=2000)
+
+
 class AskIn(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
 
@@ -87,6 +134,9 @@ class CitationOut(BaseModel):
     number: int
     source_id: uuid.UUID
     source_title: str
+    source_kind: SourceKind
+    channel: str | None
+    video_id: str | None
     start_seconds: float
     end_seconds: float
     quote: str
@@ -118,9 +168,11 @@ def create_app(
     *,
     embedder: Embedder | None = None,
     generator: AnswerGenerator | None = None,
+    youtube: YouTubeResolver | None = None,
 ) -> FastAPI:
     """The EchoLens API. Providers default to the configured ones; tests pass fakes."""
     settings = settings or Settings()
+    youtube_resolver = youtube or YtDlpResolver()
     embedder = embedder or build_embedder(settings)
     generator = generator or build_generator(settings)
 
@@ -164,12 +216,17 @@ def create_app(
         source_id = uuid.uuid4()
         try:
             media = await adapter.fetch(source_id, settings.uploads_dir)
-        except UploadRejected as exc:
+        except SourceRejected as exc:
             raise HTTPException(_REJECTION_STATUS[type(exc)], str(exc)) from exc
 
         try:
             source, job = await ingestion.create_source(
-                pool, source_id=source_id, kind=media.kind, title=media.title, media_path=media.path
+                pool,
+                source_id=source_id,
+                kind=media.kind,
+                title=media.title,
+                media_path=media.path,
+                video=media.video,
             )
         except BaseException:
             await anyio.Path(media.path).unlink(missing_ok=True)
@@ -190,6 +247,12 @@ def create_app(
         return await start_ingestion(
             request, FileUploadAdapter(file, max_bytes=settings.max_upload_bytes)
         )
+
+    @app.post("/sources/youtube", status_code=status.HTTP_202_ACCEPTED)
+    async def add_youtube_video(request: Request, body: YouTubeIn) -> IngestionStarted:
+        """Add a YouTube video by URL: only its audio is downloaded, then transcribed in the
+        background and deleted."""
+        return await start_ingestion(request, YouTubeAdapter(body.url, youtube_resolver))
 
     @app.get("/sources")
     async def list_sources(request: Request) -> list[SourceOut]:

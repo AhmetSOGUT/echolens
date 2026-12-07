@@ -16,7 +16,11 @@ cd echolens
 docker compose up --build
 ```
 
-Then open <http://localhost:3000>, upload an audio or video file, and watch it move through `queued → transcribing → ready`. Open it to read the timestamped transcript.
+Then open <http://localhost:3000>, paste a YouTube video URL or upload an audio or video file, and watch it move through `queued → transcribing → indexing → ready`. Open it to read the timestamped transcript, or ask the archive a question: clicking a Citation's Timestamp starts the embedded YouTube player at that second.
+
+For YouTube videos, EchoLens downloads only the audio (with [yt-dlp](https://github.com/yt-dlp/yt-dlp)), deletes it once transcribed, and stores the video's metadata: title, channel, description, publish date, duration and license. Playback uses YouTube's embedded player; EchoLens never hosts video.
+
+> **Downloading content is your responsibility.** You run EchoLens and decide what it downloads. Respect YouTube's Terms of Service and each video's license and copyright.
 
 By default, transcription runs locally with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (the model is downloaded on first use). To use Groq's free Whisper API instead, copy `.env.example` to `.env` and set `ECHOLENS_TRANSCRIBER=groq` and `ECHOLENS_GROQ_API_KEY`.
 
@@ -36,7 +40,7 @@ docker compose up -d postgres qdrant redis
 cd backend
 uv sync
 uv run pytest              # tests (run against the services above)
-uv run pytest -m contract  # opt-in: real transcription providers (downloads a model / uses a Groq key)
+uv run pytest -m contract  # opt-in: real providers (downloads a model and a YouTube video / uses a Groq key)
 uv run ruff check . && uv run mypy
 uv run uvicorn echolens.api:create_app --factory --reload
 # The ingestion worker runs in Docker (`docker compose up worker`): arq's signal handling needs Linux.
@@ -45,6 +49,10 @@ uv run uvicorn echolens.api:create_app --factory --reload
 cd frontend
 npm install
 npm run dev
+
+# End-to-end test (Playwright): the real backend with fake providers, on the data services above
+npx playwright install chromium
+npm run test:e2e
 ```
 
 Configuration lives in `ECHOLENS_*` environment variables; see [`.env.example`](.env.example).

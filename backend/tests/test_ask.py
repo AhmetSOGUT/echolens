@@ -3,37 +3,15 @@ import httpx
 from echolens.config import Settings
 from echolens.embedding import EmbeddingError
 from echolens.generation import GenerationError
-from echolens.transcription import Transcript, TranscriptSegment
-from tests.conftest import ClientFactory, FakeEmbedder, FakeGenerator, FakeTranscriber, WorkerRunner
-
-# A three-minute talk, one sentence every 15 seconds.
-SENTENCES = [
-    "Welcome back to the show.",
-    "Our guest today builds search engines.",
-    "We start with a quick history of databases.",
-    "Relational systems ruled for decades.",
-    "Then came document stores and key value stores.",
-    "Machine learning changed what search means.",
-    "Text is now turned into vectors.",
-    "Similar meanings end up close together.",
-    "That is the idea behind semantic search.",
-    "Qdrant keeps those embeddings in collections.",
-    "Each point carries a payload with metadata.",
-    "Thanks for listening, see you next week.",
-]
-TALK = Transcript(
-    language="en",
-    segments=[
-        TranscriptSegment(i * 15.0, (i + 1) * 15.0, text) for i, text in enumerate(SENTENCES)
-    ],
-)
+from tests.conftest import ClientFactory, WorkerRunner
+from tests.fakes import SEARCH_TALK, FakeEmbedder, FakeGenerator, FakeTranscriber
 
 
 async def _ingest_talk(client: httpx.AsyncClient, run_worker: WorkerRunner) -> str:
     started = (
         await client.post("/sources", files={"file": ("search-talk.mp3", b"ID3", "audio/mpeg")})
     ).json()
-    await run_worker(FakeTranscriber(transcript=TALK))
+    await run_worker(FakeTranscriber(transcript=SEARCH_TALK))
     source = (await client.get(f"/sources/{started['source']['id']}")).json()
     assert source["status"] == "ready"
     return str(source["id"])
@@ -53,6 +31,8 @@ async def test_asking_returns_an_answer_with_timestamped_citations(
     assert f"[{citation['number']}]" in body["answer"]
     assert citation["source_id"] == source_id
     assert citation["source_title"] == "search-talk.mp3"
+    assert citation["source_kind"] == "upload"
+    assert (citation["channel"], citation["video_id"]) == (None, None)
     assert "Qdrant keeps those embeddings in collections." in citation["quote"]
     # The cited chunk: three 15-second segments around the sentence, on segment boundaries.
     assert (citation["start_seconds"], citation["end_seconds"]) == (120.0, 165.0)
@@ -141,7 +121,7 @@ async def test_indexing_failures_end_the_job_as_failed_with_a_readable_error(
     ).json()
 
     await run_worker(
-        FakeTranscriber(transcript=TALK),
+        FakeTranscriber(transcript=SEARCH_TALK),
         embedder=FakeEmbedder(error=EmbeddingError("The embedding model could not be loaded.")),
     )
 

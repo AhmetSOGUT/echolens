@@ -47,12 +47,15 @@ export function Library() {
 
   return (
     <div className="w-full space-y-6">
+      <YouTubeForm onAdded={refresh} />
       <UploadForm onUploaded={refresh} />
       <section className="w-full rounded-xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-950">
         <h2 className="text-sm font-medium uppercase tracking-wide text-zinc-500">Sources</h2>
         {loadError && <p className="mt-3 text-red-600">{loadError}</p>}
         {sources?.length === 0 && (
-          <p className="mt-3 text-zinc-500">No sources yet. Upload an audio or video file.</p>
+          <p className="mt-3 text-zinc-500">
+            No sources yet. Add a YouTube video or upload an audio or video file.
+          </p>
         )}
         <ul className="mt-3 divide-y divide-zinc-100 dark:divide-zinc-900" aria-live="polite">
           {sources?.map((source) => (
@@ -68,6 +71,19 @@ export function Library() {
                 ) : (
                   <span className="font-medium text-zinc-900 dark:text-zinc-100">{source.title}</span>
                 )}
+                {source.video && (
+                  <p className="mt-0.5 text-sm text-zinc-500">
+                    YouTube · {source.video.channel} ·{" "}
+                    <a
+                      href={source.video.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline-offset-4 hover:underline"
+                    >
+                      watch
+                    </a>
+                  </p>
+                )}
                 {source.error && <p className="mt-1 text-sm text-red-600">{source.error}</p>}
               </div>
               <span
@@ -81,6 +97,62 @@ export function Library() {
         </ul>
       </section>
     </div>
+  );
+}
+
+function YouTubeForm({ onAdded }: { onAdded: () => void }) {
+  const [url, setUrl] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function add(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!url.trim()) return;
+    setAdding(true);
+    setError(null);
+    try {
+      await api.addYouTubeVideo(url.trim());
+      setUrl("");
+      onAdded();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not add the video");
+    } finally {
+      setAdding(false);
+    }
+  }
+
+  return (
+    <form
+      onSubmit={add}
+      className="w-full rounded-xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-950"
+    >
+      <label htmlFor="youtube-url" className="text-sm font-medium uppercase tracking-wide text-zinc-500">
+        Add a YouTube video
+      </label>
+      <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
+        <input
+          id="youtube-url"
+          type="text"
+          inputMode="url"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder="https://www.youtube.com/watch?v=…"
+          required
+          className="flex-1 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
+        />
+        <button
+          type="submit"
+          disabled={adding || !url.trim()}
+          className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
+        >
+          {adding ? "Downloading audio…" : "Add video"}
+        </button>
+      </div>
+      <p className="mt-2 text-xs text-zinc-500">
+        Only the audio is downloaded, and it is deleted once transcribed.
+      </p>
+      {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+    </form>
   );
 }
 

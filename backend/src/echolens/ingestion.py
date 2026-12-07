@@ -4,7 +4,7 @@ import asyncio
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -23,13 +23,26 @@ from echolens.transcription import (
 log = logging.getLogger(__name__)
 
 JobStatus = Literal["queued", "transcribing", "indexing", "ready", "failed"]
-# More kinds (YouTube) arrive with their Source adapters.
-SourceKind = Literal["upload"]
+SourceKind = Literal["upload", "youtube"]
 
 QUEUE_FAILED = "Could not queue the recording for transcription. Please try again."
 # The job status of each pipeline stage, and the name its failures use
 # ("Transcription failed unexpectedly.", "Indexing was interrupted." ...).
 _STAGE_NAMES: dict[JobStatus, str] = {"transcribing": "Transcription", "indexing": "Indexing"}
+
+
+@dataclass(frozen=True)
+class VideoMetadata:
+    """What a video platform says about a video Source."""
+
+    video_id: str
+    url: str
+    title: str
+    channel: str
+    description: str
+    published_on: date | None
+    duration_seconds: float | None
+    license: str
 
 
 @dataclass(frozen=True)
@@ -41,6 +54,17 @@ class Source:
     status: JobStatus
     error: str | None
     created_at: datetime
+    video: VideoMetadata | None
+
+
+@dataclass(frozen=True)
+class CitedSource:
+    """What a Citation shows about its Source."""
+
+    title: str
+    kind: SourceKind
+    channel: str | None
+    video_id: str | None
 
 
 @dataclass(frozen=True)
@@ -55,7 +79,9 @@ class IngestionJob:
 
 # The status of a Source is the status of its latest ingestion job.
 _SOURCE_SELECT = """
-SELECT s.id, s.kind, s.title, s.language, s.created_at, j.status, j.error
+SELECT s.id, s.kind, s.title, s.language, s.created_at, j.status, j.error,
+       s.video_id, s.url, s.channel, s.description, s.published_on, s.duration_seconds,
+       s.license
 FROM sources s
 JOIN LATERAL (
     SELECT status, error FROM ingestion_jobs
@@ -66,13 +92,56 @@ JOIN LATERAL (
 _JOB_COLUMNS = "id, source_id, status, error, created_at, updated_at"
 
 
+def _source(row: asyncpg.Record) -> Source:
+    video = None
+    if row["video_id"] is not None:
+        video = VideoMetadata(
+            video_id=row["video_id"],
+            url=row["url"],
+            title=row["title"],
+            channel=row["channel"],
+            description=row["description"],
+            published_on=row["published_on"],
+            duration_seconds=row["duration_seconds"],
+            license=row["license"],
+        )
+    return Source(
+        id=row["id"],
+        kind=row["kind"],
+        title=row["title"],
+        language=row["language"],
+        status=row["status"],
+        error=row["error"],
+        created_at=row["created_at"],
+        video=video,
+    )
+
+
 async def create_source(
-    pool: asyncpg.Pool, *, source_id: uuid.UUID, kind: SourceKind, title: str, media_path: Path
+    pool: asyncpg.Pool,
+    *,
+    source_id: uuid.UUID,
+    kind: SourceKind,
+    title: str,
+    media_path: Path,
+    video: VideoMetadata | None = None,
 ) -> tuple[Source, IngestionJob]:
     """Record a new Source and its first ingestion job, queued."""
     async with pool.acquire() as conn, conn.transaction():
         await conn.execute(
-            "INSERT INTO sources (id, kind, title) VALUES ($1, $2, $3)", source_id, kind, title
+            "INSERT INTO sources (id, kind, title, video_id, url, channel, description, "
+            "published_on, duration_seconds, license) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+            source_id,
+            kind,
+            title,
+            video and video.video_id,
+            video and video.url,
+            video and video.channel,
+            video and video.description,
+            video and video.published_on,
+            video and video.duration_seconds,
+            video and video.license,
         )
         job_row = await conn.fetchrow(
             f"INSERT INTO ingestion_jobs (id, source_id, status, media_path) "
@@ -83,7 +152,7 @@ async def create_source(
         )
         source_row = await conn.fetchrow(f"{_SOURCE_SELECT} WHERE s.id = $1", source_id)
     assert job_row is not None and source_row is not None
-    return Source(**source_row), IngestionJob(**job_row)
+    return _source(source_row), IngestionJob(**job_row)
 
 
 async def get_job(pool: asyncpg.Pool, job_id: uuid.UUID) -> IngestionJob | None:
@@ -93,19 +162,27 @@ async def get_job(pool: asyncpg.Pool, job_id: uuid.UUID) -> IngestionJob | None:
 
 async def get_source(pool: asyncpg.Pool, source_id: uuid.UUID) -> Source | None:
     row = await pool.fetchrow(f"{_SOURCE_SELECT} WHERE s.id = $1", source_id)
-    return Source(**row) if row else None
+    return _source(row) if row else None
 
 
 async def list_sources(pool: asyncpg.Pool) -> list[Source]:
     rows = await pool.fetch(f"{_SOURCE_SELECT} ORDER BY s.created_at DESC")
-    return [Source(**row) for row in rows]
+    return [_source(row) for row in rows]
 
 
-async def get_titles(pool: asyncpg.Pool, source_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
+async def get_cited_sources(
+    pool: asyncpg.Pool, source_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, CitedSource]:
     rows = await pool.fetch(
-        "SELECT id, title FROM sources WHERE id = ANY($1::uuid[])", list(source_ids)
+        "SELECT id, title, kind, channel, video_id FROM sources WHERE id = ANY($1::uuid[])",
+        list(source_ids),
     )
-    return {row["id"]: row["title"] for row in rows}
+    return {
+        row["id"]: CitedSource(
+            title=row["title"], kind=row["kind"], channel=row["channel"], video_id=row["video_id"]
+        )
+        for row in rows
+    }
 
 
 async def get_segments(pool: asyncpg.Pool, source_id: uuid.UUID) -> list[TranscriptSegment]:

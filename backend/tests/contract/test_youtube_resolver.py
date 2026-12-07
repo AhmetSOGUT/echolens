@@ -1,0 +1,44 @@
+"""Contract tests against real YouTube, through yt-dlp.
+
+Opt-in (`uv run pytest -m contract`): they download from YouTube.
+"""
+
+from pathlib import Path
+
+import pytest
+
+from echolens.youtube import VideoUnavailable, YtDlpResolver
+
+pytestmark = pytest.mark.contract
+
+# "Me at the zoo": the first YouTube video, 19 seconds long.
+SHORT_VIDEO_ID = "jNQXAC9IVRw"
+AUDIO_EXTENSIONS = {".m4a", ".webm", ".opus", ".ogg", ".mp3"}
+
+
+def _files_in(directory: Path) -> list[str]:
+    return [p.name for p in directory.iterdir()]
+
+
+async def test_downloads_only_the_audio_and_describes_the_video(tmp_path: Path) -> None:
+    audio = await YtDlpResolver().download_audio(SHORT_VIDEO_ID, tmp_path / "source")
+
+    assert audio.path.parent == tmp_path
+    assert audio.path.suffix in AUDIO_EXTENSIONS
+    assert audio.path.stat().st_size > 0
+    assert _files_in(tmp_path) == [audio.path.name]
+    metadata = audio.metadata
+    assert metadata.video_id == SHORT_VIDEO_ID
+    assert metadata.url == f"https://www.youtube.com/watch?v={SHORT_VIDEO_ID}"
+    assert metadata.title == "Me at the zoo"
+    assert metadata.channel
+    assert metadata.published_on is not None and metadata.published_on.year == 2005
+    assert metadata.duration_seconds == pytest.approx(19, abs=1)
+    assert metadata.license
+
+
+async def test_a_missing_video_is_unavailable_and_leaves_nothing_behind(tmp_path: Path) -> None:
+    with pytest.raises(VideoUnavailable):
+        await YtDlpResolver().download_audio("aaaaaaaaaaa", tmp_path / "source")
+
+    assert _files_in(tmp_path) == []
