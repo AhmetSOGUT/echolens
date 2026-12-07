@@ -16,9 +16,10 @@ test("clicking a Citation's Timestamp starts the embedded YouTube player at that
   await page.goto("/");
   await page.getByLabel("Add a YouTube video").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
   await page.getByRole("button", { name: "Add video" }).click();
+  // The worker downloads the audio, then the Source takes the video's title and channel.
   const source = page.getByRole("listitem").filter({ hasText: "Search engines, explained" });
-  await expect(source).toContainText("The Search Show");
   await expect(source.getByTestId("source-status")).toHaveText("ready", { timeout: 30_000 });
+  await expect(source).toContainText("The Search Show");
 
   // Ask, and see the answer with its Citation.
   await page.getByRole("link", { name: "Ask the archive" }).click();

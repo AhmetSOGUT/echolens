@@ -9,6 +9,7 @@ const POLL_INTERVAL_MS = 2000;
 
 const STATUS_STYLES: Record<JobStatus, string> = {
   queued: "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300",
+  downloading: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
   transcribing: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300",
   indexing: "bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300",
   ready: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
@@ -145,7 +146,7 @@ function YouTubeForm({ onAdded }: { onAdded: () => void }) {
           disabled={adding || !url.trim()}
           className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
         >
-          {adding ? "Downloading audio…" : "Add video"}
+          {adding ? "Adding…" : "Add video"}
         </button>
       </div>
       <p className="mt-2 text-xs text-zinc-500">

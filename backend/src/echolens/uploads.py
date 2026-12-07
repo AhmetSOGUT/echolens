@@ -1,6 +1,6 @@
-"""Source adapters: turn what the user added into media on disk plus metadata.
+"""File uploads: store an uploaded audio or video file as a Source's media.
 
-The file upload adapter lives here; the YouTube adapter is in `echolens.youtube`.
+YouTube Sources need no adapter at request time: the worker downloads them (`echolens.youtube`).
 """
 
 import uuid
@@ -11,7 +11,7 @@ from typing import Protocol
 import anyio
 from fastapi import UploadFile
 
-from echolens.ingestion import SourceKind, VideoMetadata
+from echolens.sources import SourceKind, SourceRejected
 
 _CHUNK_BYTES = 1024 * 1024
 
@@ -29,17 +29,12 @@ class FetchedMedia:
     kind: SourceKind
     title: str
     path: Path
-    video: VideoMetadata | None = None
 
 
 class SourceAdapter(Protocol):
     async def fetch(self, source_id: uuid.UUID, media_dir: Path) -> FetchedMedia:
         """Store the Source's media under `media_dir` and describe it."""
         ...
-
-
-class SourceRejected(Exception):
-    """What the user added can't become a Source. Subclasses say why."""
 
 
 class NotMedia(SourceRejected):

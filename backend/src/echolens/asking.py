@@ -9,7 +9,8 @@ from echolens import ingestion
 from echolens.chunk_index import ChunkIndex, ScoredChunk
 from echolens.embedding import Embedder
 from echolens.generation import AnswerGenerator, CitableChunk
-from echolens.ingestion import CitedSource, SourceKind
+from echolens.ingestion import CitedSource
+from echolens.sources import SourceKind
 
 NOT_FOUND = "I couldn't find an answer to that in the archive."
 

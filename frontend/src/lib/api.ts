@@ -1,6 +1,6 @@
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
-export type JobStatus = "queued" | "transcribing" | "indexing" | "ready" | "failed";
+export type JobStatus = "queued" | "downloading" | "transcribing" | "indexing" | "ready" | "failed";
 
 export type SourceKind = "upload" | "youtube";
 
@@ -102,7 +102,12 @@ export const api = {
 };
 
 /** Job statuses of a Source that is still being ingested. */
-export const IN_PROGRESS: ReadonlySet<JobStatus> = new Set(["queued", "transcribing", "indexing"]);
+export const IN_PROGRESS: ReadonlySet<JobStatus> = new Set([
+  "queued",
+  "downloading",
+  "transcribing",
+  "indexing",
+]);
 
 /** The id of the transcript segment that starts at `seconds`. */
 export function segmentAnchor(seconds: number): string {

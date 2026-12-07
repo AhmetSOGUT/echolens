@@ -1,15 +1,27 @@
+import asyncio
+from pathlib import Path
+
 import httpx
 import pytest
 
 from echolens.config import Settings
-from tests.conftest import ClientFactory, WorkerRunner
+from echolens.transcription import Transcript
+from echolens.youtube import DownloadedAudio, VideoUnavailable
+from tests.conftest import WorkerRunner
 from tests.fakes import SEARCH_TALK, FakeTranscriber, FakeYouTubeResolver
 
 VIDEO_URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 
 
-async def test_adding_a_youtube_url_creates_a_queued_source_with_the_video_metadata(
-    client: httpx.AsyncClient,
+async def _add(client: httpx.AsyncClient, url: str = VIDEO_URL) -> dict[str, str]:
+    response = await client.post("/sources/youtube", json={"url": url})
+    assert response.status_code == 202
+    source: dict[str, str] = response.json()["source"]
+    return source
+
+
+async def test_adding_a_youtube_url_queues_it_without_waiting_for_the_download(
+    client: httpx.AsyncClient, settings: Settings
 ) -> None:
     response = await client.post("/sources/youtube", json={"url": VIDEO_URL})
 
@@ -17,32 +29,65 @@ async def test_adding_a_youtube_url_creates_a_queued_source_with_the_video_metad
     body = response.json()
     source = body["source"]
     assert source["kind"] == "youtube"
-    assert source["title"] == "Search engines, explained"
+    assert source["title"] == VIDEO_URL  # until the download reports the video's title
     assert source["status"] == "queued"
+    assert source["video"] is None
+    assert body["job"]["status"] == "queued"
+    assert not settings.uploads_dir.exists() or not any(settings.uploads_dir.iterdir())
+
+
+async def test_the_worker_downloads_the_audio_and_stores_the_video_metadata(
+    client: httpx.AsyncClient, run_worker: WorkerRunner
+) -> None:
+    source_id = (await _add(client))["id"]
+
+    await run_worker(FakeTranscriber())
+
+    source = (await client.get(f"/sources/{source_id}")).json()
+    assert source["status"] == "ready"
+    assert source["title"] == "Search engines, explained"
+    assert source["language"] == "en"
     assert source["video"] == {
         "video_id": "dQw4w9WgXcQ",
-        "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "url": VIDEO_URL,
         "channel": "The Search Show",
         "description": "A conversation about how search works.",
         "published_on": "2024-03-15",
         "duration_seconds": 180.0,
         "license": "Creative Commons Attribution license (reuse allowed)",
     }
-    assert (await client.get(f"/sources/{source['id']}")).json() == source
-    assert body["job"]["status"] == "queued"
+
+
+async def test_job_reports_downloading_while_the_audio_downloads(
+    client: httpx.AsyncClient, run_worker: WorkerRunner
+) -> None:
+    source_id = (await _add(client))["id"]
+    observed: list[str] = []
+
+    class ObservingResolver(FakeYouTubeResolver):
+        async def download_audio(self, video_id: str, destination: Path) -> DownloadedAudio:
+            observed.append((await client.get(f"/sources/{source_id}")).json()["status"])
+            return await super().download_audio(video_id, destination)
+
+    await run_worker(FakeTranscriber(), youtube=ObservingResolver())
+
+    assert observed == ["downloading"]
 
 
 async def test_only_the_audio_is_kept_until_it_is_transcribed(
     client: httpx.AsyncClient, settings: Settings, run_worker: WorkerRunner
 ) -> None:
-    started = (await client.post("/sources/youtube", json={"url": VIDEO_URL})).json()
-    assert [p.suffix for p in settings.uploads_dir.iterdir()] == [".webm"]
+    stored: list[str] = []
 
-    await run_worker(FakeTranscriber())
+    class ObservingTranscriber(FakeTranscriber):
+        async def transcribe(self, media_path: Path) -> Transcript:
+            stored.extend(p.suffix for p in settings.uploads_dir.iterdir())
+            return await super().transcribe(media_path)
 
-    source = (await client.get(f"/sources/{started['source']['id']}")).json()
-    assert source["status"] == "ready"
-    assert source["language"] == "en"
+    await _add(client)
+    await run_worker(ObservingTranscriber())
+
+    assert stored == [".webm"]
     assert not any(settings.uploads_dir.iterdir())
 
 
@@ -58,15 +103,15 @@ async def test_only_the_audio_is_kept_until_it_is_transcribed(
     ],
 )
 async def test_common_youtube_url_forms_resolve_to_the_video(
-    settings: Settings, make_client: ClientFactory, url: str
+    client: httpx.AsyncClient, run_worker: WorkerRunner, url: str
 ) -> None:
     resolver = FakeYouTubeResolver()
-    async with make_client(settings, youtube=resolver) as client:
-        response = await client.post("/sources/youtube", json={"url": url})
 
-    assert response.status_code == 202
+    source = await _add(client, url)
+    await run_worker(FakeTranscriber(), youtube=resolver)
+
+    assert source["title"] == VIDEO_URL
     assert resolver.calls == ["dQw4w9WgXcQ"]
-    assert response.json()["source"]["video"]["url"] == VIDEO_URL
 
 
 @pytest.mark.parametrize(
@@ -80,35 +125,48 @@ async def test_common_youtube_url_forms_resolve_to_the_video(
     ],
 )
 async def test_urls_that_are_not_youtube_videos_are_rejected(
-    settings: Settings, make_client: ClientFactory, url: str
+    client: httpx.AsyncClient, url: str
 ) -> None:
-    resolver = FakeYouTubeResolver()
-    async with make_client(settings, youtube=resolver) as client:
-        response = await client.post("/sources/youtube", json={"url": url})
+    response = await client.post("/sources/youtube", json={"url": url})
 
-        assert response.status_code == 422
-        assert response.json()["detail"] == "That is not a YouTube video URL."
-        assert (await client.get("/sources")).json() == []
-    assert resolver.calls == []
+    assert response.status_code == 422
+    assert response.json()["detail"] == "That is not a YouTube video URL."
+    assert (await client.get("/sources")).json() == []
 
 
-async def test_videos_that_cannot_be_downloaded_are_rejected_with_a_readable_error(
-    settings: Settings, make_client: ClientFactory
+async def test_a_video_that_cannot_be_downloaded_ends_as_failed_with_a_readable_error(
+    client: httpx.AsyncClient, settings: Settings, run_worker: WorkerRunner
 ) -> None:
-    resolver = FakeYouTubeResolver(unavailable="This YouTube video could not be downloaded.")
-    async with make_client(settings, youtube=resolver) as client:
-        response = await client.post("/sources/youtube", json={"url": VIDEO_URL})
+    source_id = (await _add(client))["id"]
+    unavailable = FakeYouTubeResolver(
+        error=VideoUnavailable("This YouTube video could not be downloaded.")
+    )
 
-        assert response.status_code == 422
-        assert response.json()["detail"] == "This YouTube video could not be downloaded."
-        assert (await client.get("/sources")).json() == []
-    assert not settings.uploads_dir.exists() or not any(settings.uploads_dir.iterdir())
+    await run_worker(FakeTranscriber(), youtube=unavailable)
+
+    source = (await client.get(f"/sources/{source_id}")).json()
+    assert source["status"] == "failed"
+    assert source["error"] == "This YouTube video could not be downloaded."
+    assert source["video"] is None
+    assert not any(settings.uploads_dir.iterdir())
+
+
+async def test_an_interrupted_download_ends_as_failed(
+    client: httpx.AsyncClient, run_worker: WorkerRunner
+) -> None:
+    source_id = (await _add(client))["id"]
+
+    await run_worker(FakeTranscriber(), youtube=FakeYouTubeResolver(error=asyncio.CancelledError()))
+
+    source = (await client.get(f"/sources/{source_id}")).json()
+    assert source["status"] == "failed"
+    assert source["error"] == "Download was interrupted."
 
 
 async def test_citations_from_a_youtube_source_carry_its_channel_and_video(
     client: httpx.AsyncClient, run_worker: WorkerRunner
 ) -> None:
-    started = (await client.post("/sources/youtube", json={"url": VIDEO_URL})).json()
+    source_id = (await _add(client))["id"]
     await run_worker(FakeTranscriber(transcript=SEARCH_TALK))
 
     body = (
@@ -116,7 +174,7 @@ async def test_citations_from_a_youtube_source_carry_its_channel_and_video(
     ).json()
 
     [citation] = body["citations"]
-    assert citation["source_id"] == started["source"]["id"]
+    assert citation["source_id"] == source_id
     assert citation["source_title"] == "Search engines, explained"
     assert citation["source_kind"] == "youtube"
     assert citation["channel"] == "The Search Show"

@@ -1,24 +1,22 @@
-"""The YouTube Source adapter: a video URL in, its audio on disk plus its metadata out.
+"""YouTube Sources: recognising a video URL, and downloading its audio plus metadata.
 
-EchoLens downloads only the audio, and deletes it once transcribed; playback uses the
+The API records a YouTube Source from its URL alone; the ingestion worker downloads the
+audio. EchoLens downloads only the audio, and deletes it once transcribed; playback uses the
 embedded YouTube player, so video is never hosted.
 """
 
 import logging
 import re
-import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import parse_qs, urlsplit
 
-import anyio
 import anyio.to_thread
 
-from echolens.ingestion import VideoMetadata
+from echolens.sources import SourceRejected, VideoMetadata
 from echolens.transcription import format_timestamp
-from echolens.uploads import FetchedMedia, SourceRejected
 
 log = logging.getLogger(__name__)
 
@@ -32,8 +30,9 @@ class NotAYouTubeVideo(SourceRejected):
         super().__init__("That is not a YouTube video URL.")
 
 
-class VideoUnavailable(SourceRejected):
-    """The video exists as a URL but its audio can't be fetched (private, removed, live...)."""
+class VideoUnavailable(Exception):
+    """The video's audio can't be downloaded (private, removed, live, too long...). The
+    message is worth showing to the user."""
 
 
 def watch_url(video_id: str) -> str:
@@ -76,24 +75,6 @@ class YouTubeResolver(Protocol):
         Raises VideoUnavailable when the video can't be fetched; leaves no file behind then.
         """
         ...
-
-
-class YouTubeAdapter:
-    """The Source adapter for a single YouTube video URL."""
-
-    def __init__(self, url: str, resolver: YouTubeResolver) -> None:
-        self._url = url
-        self._resolver = resolver
-
-    async def fetch(self, source_id: uuid.UUID, media_dir: Path) -> FetchedMedia:
-        video_id = parse_video_id(self._url)
-        if video_id is None:
-            raise NotAYouTubeVideo()
-        await anyio.Path(media_dir).mkdir(parents=True, exist_ok=True)
-        audio = await self._resolver.download_audio(video_id, media_dir / str(source_id))
-        return FetchedMedia(
-            kind="youtube", title=audio.metadata.title, path=audio.path, video=audio.metadata
-        )
 
 
 class YtDlpResolver:

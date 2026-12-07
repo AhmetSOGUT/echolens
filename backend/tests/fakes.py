@@ -9,9 +9,9 @@ from datetime import date
 from pathlib import Path
 
 from echolens.generation import CitableChunk, GeneratedAnswer
-from echolens.ingestion import VideoMetadata
+from echolens.sources import VideoMetadata
 from echolens.transcription import Transcript, TranscriptSegment
-from echolens.youtube import DownloadedAudio, VideoUnavailable, watch_url
+from echolens.youtube import DownloadedAudio, watch_url
 
 # A three-minute talk, one sentence every 15 seconds.
 _SENTENCES = [
@@ -61,16 +61,16 @@ class FakeTranscriber:
 
 class FakeYouTubeResolver:
     """Stand-in for yt-dlp: "downloads" a few bytes of audio for any video id and describes
-    every video the same way, unless told the video is unavailable."""
+    every video the same way, or raises a given error (e.g. VideoUnavailable)."""
 
-    def __init__(self, *, unavailable: str | None = None) -> None:
-        self.unavailable = unavailable
+    def __init__(self, *, error: BaseException | None = None) -> None:
+        self.error = error
         self.calls: list[str] = []
 
     async def download_audio(self, video_id: str, destination: Path) -> DownloadedAudio:
         self.calls.append(video_id)
-        if self.unavailable:
-            raise VideoUnavailable(self.unavailable)
+        if self.error:
+            raise self.error
         path = destination.with_name(f"{destination.name}.webm")
         path.write_bytes(b"fake-opus-audio")
         return DownloadedAudio(

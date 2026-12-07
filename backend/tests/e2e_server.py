@@ -81,6 +81,7 @@ async def _run_worker(settings: Settings) -> None:
         "pool": pool,
         "transcriber": FakeTranscriber(transcript=SEARCH_TALK),
         "embedder": FakeEmbedder(),
+        "youtube": FakeYouTubeResolver(),
     }
     try:
         while True:
@@ -96,9 +97,7 @@ async def _run_worker(settings: Settings) -> None:
 
 def create_e2e_app() -> FastAPI:
     settings = _e2e_settings()
-    app = create_app(
-        settings, embedder=FakeEmbedder(), generator=FakeGenerator(), youtube=FakeYouTubeResolver()
-    )
+    app = create_app(settings, embedder=FakeEmbedder(), generator=FakeGenerator())
     api_lifespan = app.router.lifespan_context
 
     @asynccontextmanager
