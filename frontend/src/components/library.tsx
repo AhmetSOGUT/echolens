@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { api, IN_PROGRESS, isPlaylistUrl, type JobStatus, type Source } from "@/lib/api";
+import { CollectionSelect, CollectionsPanel, SMALL_BUTTON } from "@/components/collections";
+import { api, IN_PROGRESS, isPlaylistUrl, type Collection, type JobStatus, type Source } from "@/lib/api";
 
 const POLL_INTERVAL_MS = 2000;
 
@@ -20,6 +21,7 @@ const isInProgress = (s: Source) => IN_PROGRESS.has(s.status);
 
 export function Library() {
   const [sources, setSources] = useState<Source[] | null>(null);
+  const [collections, setCollections] = useState<Collection[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   // Counts finished refreshes, so polling continues even when a refresh changes nothing
   // (e.g. the same error twice in a row).
@@ -27,7 +29,12 @@ export function Library() {
 
   const refresh = useCallback(async () => {
     try {
-      setSources(await api.listSources());
+      const [loadedSources, loadedCollections] = await Promise.all([
+        api.listSources(),
+        api.listCollections(),
+      ]);
+      setSources(loadedSources);
+      setCollections(loadedCollections);
       setLoadError(null);
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : "Could not load sources");
@@ -48,8 +55,9 @@ export function Library() {
 
   return (
     <div className="w-full space-y-6">
-      <YouTubeForm onAdded={refresh} />
-      <UploadForm onUploaded={refresh} />
+      <CollectionsPanel collections={collections} onChanged={refresh} />
+      <YouTubeForm collections={collections} onAdded={refresh} />
+      <UploadForm collections={collections} onUploaded={refresh} />
       <section className="w-full rounded-xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-950">
         <h2 className="text-sm font-medium uppercase tracking-wide text-zinc-500">Sources</h2>
         {loadError && <p className="mt-3 text-red-600">{loadError}</p>}
@@ -101,9 +109,11 @@ export function Library() {
                   </p>
                 )}
                 {source.error && <p className="mt-1 text-sm text-red-600">{source.error}</p>}
+                <SourceCollections source={source} collections={collections} onRemoved={refresh} />
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 {source.status === "failed" && <RetryButton source={source} onRetried={refresh} />}
+                <DeleteSourceButton source={source} onDeleted={refresh} />
                 <span
                   className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_STYLES[source.status]}`}
                   data-testid="source-status"
@@ -144,11 +154,94 @@ function RetryButton({ source, onRetried }: { source: Source; onRetried: () => v
         onClick={retry}
         disabled={retrying}
         aria-label={`Retry ${source.title}`}
-        className="rounded-md border border-zinc-300 px-2.5 py-0.5 text-xs font-medium hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-900"
+        className={SMALL_BUTTON}
       >
         {retrying ? "Retrying…" : "Retry"}
       </button>
     </>
+  );
+}
+
+function DeleteSourceButton({ source, onDeleted }: { source: Source; onDeleted: () => void }) {
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function remove() {
+    if (!window.confirm(`Delete “${source.title}”? Its transcript and search index are deleted too.`)) {
+      return;
+    }
+    setDeleting(true);
+    setError(null);
+    try {
+      await api.deleteSource(source.id);
+      onDeleted();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete it");
+      setDeleting(false);
+    }
+  }
+
+  return (
+    <>
+      {error && <span className="text-xs text-red-600">{error}</span>}
+      <button
+        type="button"
+        onClick={remove}
+        disabled={deleting}
+        aria-label={`Delete ${source.title}`}
+        className={SMALL_BUTTON}
+      >
+        {deleting ? "Deleting…" : "Delete"}
+      </button>
+    </>
+  );
+}
+
+/** The Collections a Source is in, each with a button that takes it out. */
+function SourceCollections({
+  source,
+  collections,
+  onRemoved,
+}: {
+  source: Source;
+  collections: Collection[];
+  onRemoved: () => void;
+}) {
+  const [error, setError] = useState<string | null>(null);
+  const names = new Map(collections.map((c) => [c.id, c.name]));
+  const memberships = source.collection_ids.filter((id) => names.has(id));
+  if (memberships.length === 0) return null;
+
+  async function remove(collectionId: string) {
+    setError(null);
+    try {
+      await api.removeFromCollection(collectionId, source.id);
+      onRemoved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not remove it");
+    }
+  }
+
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+      {memberships.map((id) => (
+        <span
+          key={id}
+          className="inline-flex items-center gap-1 rounded-full bg-zinc-100 py-0.5 pl-2.5 pr-1 text-xs text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+        >
+          {names.get(id)}
+          <button
+            type="button"
+            onClick={() => remove(id)}
+            aria-label={`Remove ${source.title} from ${names.get(id)}`}
+            className="rounded-full px-1 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+          >
+            ×
+          </button>
+        </span>
+      ))}
+      {error && <span className="text-xs text-red-600">{error}</span>}
+    </div>
   );
 }
 
@@ -159,8 +252,9 @@ function playlistNotice(title: string, added: number, existing: number): string 
   return parts.join(" ");
 }
 
-function YouTubeForm({ onAdded }: { onAdded: () => void }) {
+function YouTubeForm({ collections, onAdded }: { collections: Collection[]; onAdded: () => void }) {
   const [url, setUrl] = useState("");
+  const [collectionId, setCollectionId] = useState("");
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -174,10 +268,10 @@ function YouTubeForm({ onAdded }: { onAdded: () => void }) {
     setNotice(null);
     try {
       if (playlist) {
-        const result = await api.addYouTubePlaylist(url.trim());
+        const result = await api.addYouTubePlaylist(url.trim(), collectionId || undefined);
         setNotice(playlistNotice(result.title, result.added.length, result.existing.length));
       } else {
-        const result = await api.addYouTubeVideo(url.trim());
+        const result = await api.addYouTubeVideo(url.trim(), collectionId || undefined);
         if (result.alreadyInArchive) {
           const failed = result.source.status === "failed" ? " Its ingestion failed: retry it below." : "";
           setNotice(`Already in the archive: ${result.source.title}.${failed}`);
@@ -219,6 +313,18 @@ function YouTubeForm({ onAdded }: { onAdded: () => void }) {
           {adding ? "Adding…" : playlist ? "Add playlist" : "Add video"}
         </button>
       </div>
+      {collections.length > 0 && (
+        <div className="mt-3">
+          <CollectionSelect
+            id="youtube-collection"
+            label="Into"
+            noneLabel="No Collection"
+            collections={collections}
+            value={collectionId}
+            onChange={setCollectionId}
+          />
+        </div>
+      )}
       <p className="mt-2 text-xs text-zinc-500">
         Only the audio is downloaded, and it is deleted once transcribed. A playlist adds each
         of its videos; videos already in the archive are not added twice.
@@ -233,8 +339,9 @@ function YouTubeForm({ onAdded }: { onAdded: () => void }) {
   );
 }
 
-function UploadForm({ onUploaded }: { onUploaded: () => void }) {
+function UploadForm({ collections, onUploaded }: { collections: Collection[]; onUploaded: () => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const [collectionId, setCollectionId] = useState("");
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -245,7 +352,7 @@ function UploadForm({ onUploaded }: { onUploaded: () => void }) {
     setUploading(true);
     setError(null);
     try {
-      await api.uploadSource(file);
+      await api.uploadSource(file, collectionId || undefined);
       if (inputRef.current) inputRef.current.value = "";
       onUploaded();
     } catch (err) {
@@ -281,6 +388,18 @@ function UploadForm({ onUploaded }: { onUploaded: () => void }) {
           {uploading ? "Uploading…" : "Upload"}
         </button>
       </div>
+      {collections.length > 0 && (
+        <div className="mt-3">
+          <CollectionSelect
+            id="upload-collection"
+            label="Into"
+            noneLabel="No Collection"
+            collections={collections}
+            value={collectionId}
+            onChange={setCollectionId}
+          />
+        </div>
+      )}
       {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
     </form>
   );
