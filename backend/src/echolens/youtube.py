@@ -9,6 +9,7 @@ hosted.
 
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -48,6 +49,10 @@ class PlaylistUnavailable(SourceRejected):
 class Playlist:
     title: str
     video_ids: list[str]  # in playlist order; may repeat a video
+
+
+# Called with a video's metadata before its audio is downloaded; raises to stop the download.
+VideoCheck = Callable[[VideoMetadata], None]
 
 
 class VideoUnavailable(Exception):
@@ -123,10 +128,14 @@ class YouTubeResolver(Protocol):
         """
         ...
 
-    async def download_audio(self, video_id: str, destination: Path) -> DownloadedAudio:
+    async def download_audio(
+        self, video_id: str, destination: Path, *, check: VideoCheck | None = None
+    ) -> DownloadedAudio:
         """Download only the audio to `destination` plus the extension the resolver picks.
 
-        Raises VideoUnavailable when the video can't be fetched; leaves no file behind then.
+        `check`, if given, sees the video's metadata first; whatever it raises propagates,
+        and nothing is downloaded. Raises VideoUnavailable when the video can't be fetched.
+        Leaves no file behind when it raises.
         """
         ...
 
@@ -172,10 +181,14 @@ class YtDlpResolver:
             raise PlaylistUnavailable("This playlist has no videos that can be added.")
         return Playlist(title=info.get("title") or playlist_id, video_ids=video_ids)
 
-    async def download_audio(self, video_id: str, destination: Path) -> DownloadedAudio:
-        return await anyio.to_thread.run_sync(self._download, video_id, destination)
+    async def download_audio(
+        self, video_id: str, destination: Path, *, check: VideoCheck | None = None
+    ) -> DownloadedAudio:
+        return await anyio.to_thread.run_sync(self._download, video_id, destination, check)
 
-    def _download(self, video_id: str, destination: Path) -> DownloadedAudio:
+    def _download(
+        self, video_id: str, destination: Path, check: VideoCheck | None
+    ) -> DownloadedAudio:
         import yt_dlp
 
         options: dict[str, Any] = {
@@ -190,6 +203,8 @@ class YtDlpResolver:
             with yt_dlp.YoutubeDL(options) as ydl:
                 info = ydl.extract_info(watch_url(video_id), download=False)
                 self._check_downloadable(info)
+                if check is not None:
+                    check(_metadata(info))
                 info = ydl.process_ie_result(info, download=True)
                 path = Path(info["requested_downloads"][0]["filepath"])
         except (yt_dlp.utils.YoutubeDLError, KeyError, IndexError) as exc:

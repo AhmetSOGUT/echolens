@@ -17,6 +17,7 @@ from echolens.embedding import Embedder, EmbeddingError
 from echolens.generation import AnswerGenerator, GenerationError
 from echolens.generators import build_generator
 from echolens.ingestion import IngestionJob, JobStatus, Source
+from echolens.licensing import license_warning
 from echolens.queue import IngestionQueue
 from echolens.readiness import check_dependencies
 from echolens.sources import SourceKind, SourceRejected, VideoMetadata
@@ -49,6 +50,8 @@ class VideoOut(BaseModel):
     published_on: date | None
     duration_seconds: float | None
     license: str | None
+    # Set when the video isn't Creative Commons: reusing its content may not be allowed.
+    license_warning: str | None
 
 
 class SourceOut(BaseModel):
@@ -86,6 +89,7 @@ def _video_out(video: VideoMetadata | None) -> VideoOut | None:
         published_on=video.published_on,
         duration_seconds=video.duration_seconds,
         license=video.license,
+        license_warning=license_warning(video.license),
     )
 
 

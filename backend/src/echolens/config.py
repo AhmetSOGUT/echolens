@@ -3,6 +3,8 @@ from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from echolens.licensing import LicensePolicy
+
 
 class Settings(BaseSettings):
     """Runtime configuration, read from `ECHOLENS_*` environment variables (or a `.env` file)."""
@@ -26,6 +28,9 @@ class Settings(BaseSettings):
     # re-transcribe it later with a better model. The original file is kept as it is (an
     # upload may be a video). Off: it is deleted once transcribed.
     keep_audio: bool = False
+    # Which YouTube videos may be ingested, checked per video: "warn" ingests every video and
+    # warns about those that aren't Creative Commons; "cc-only" (the public demo) refuses them.
+    license_policy: LicensePolicy = "warn"
 
     # Transcription
     transcriber: Literal["faster-whisper", "groq"] = "faster-whisper"

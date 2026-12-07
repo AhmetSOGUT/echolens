@@ -6,7 +6,7 @@ import pytest
 
 from echolens.config import Settings
 from echolens.transcription import Transcript
-from echolens.youtube import DownloadedAudio, VideoUnavailable
+from echolens.youtube import DownloadedAudio, VideoCheck, VideoUnavailable
 from tests.conftest import WorkerRunner
 from tests.fakes import SEARCH_TALK, FakeTranscriber, FakeYouTubeResolver
 
@@ -55,6 +55,7 @@ async def test_the_worker_downloads_the_audio_and_stores_the_video_metadata(
         "published_on": "2024-03-15",
         "duration_seconds": 180.0,
         "license": "Creative Commons Attribution license (reuse allowed)",
+        "license_warning": None,
     }
 
 
@@ -65,9 +66,11 @@ async def test_job_reports_downloading_while_the_audio_downloads(
     observed: list[str] = []
 
     class ObservingResolver(FakeYouTubeResolver):
-        async def download_audio(self, video_id: str, destination: Path) -> DownloadedAudio:
+        async def download_audio(
+            self, video_id: str, destination: Path, *, check: VideoCheck | None = None
+        ) -> DownloadedAudio:
             observed.append((await client.get(f"/sources/{source_id}")).json()["status"])
-            return await super().download_audio(video_id, destination)
+            return await super().download_audio(video_id, destination, check=check)
 
     await run_worker(FakeTranscriber(), youtube=ObservingResolver())
 

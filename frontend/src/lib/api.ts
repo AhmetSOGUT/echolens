@@ -14,6 +14,8 @@ export type Video = {
   duration_seconds: number | null;
   /** As YouTube reports it; null when it reports none (usually the standard license). */
   license: string | null;
+  /** Set when the video isn't Creative Commons: reusing its content may not be allowed. */
+  license_warning: string | null;
 };
 
 export type Source = {
