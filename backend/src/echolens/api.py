@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import date, datetime
 
 import anyio
 import asyncpg
@@ -16,23 +16,29 @@ from echolens.embedders import build_embedder
 from echolens.embedding import Embedder, EmbeddingError
 from echolens.generation import AnswerGenerator, GenerationError
 from echolens.generators import build_generator
-from echolens.ingestion import IngestionJob, JobStatus, Source, SourceKind
+from echolens.ingestion import IngestionJob, JobStatus, Source
 from echolens.queue import IngestionQueue
 from echolens.readiness import check_dependencies
-from echolens.uploads import (
-    EmptyUpload,
-    FileUploadAdapter,
-    NotMedia,
-    SourceAdapter,
-    UploadRejected,
-    UploadTooLarge,
-)
+from echolens.sources import SourceKind, SourceRejected, VideoMetadata
+from echolens.uploads import EmptyUpload, FileUploadAdapter, NotMedia, UploadTooLarge
+from echolens.youtube import NotAYouTubeVideo, parse_video_id, watch_url
 
-_REJECTION_STATUS: dict[type[UploadRejected], int] = {
+_REJECTION_STATUS: dict[type[SourceRejected], int] = {
     NotMedia: status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
     UploadTooLarge: status.HTTP_413_CONTENT_TOO_LARGE,
     EmptyUpload: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    NotAYouTubeVideo: status.HTTP_422_UNPROCESSABLE_CONTENT,
 }
+
+
+class VideoOut(BaseModel):
+    video_id: str
+    url: str
+    channel: str
+    description: str
+    published_on: date | None
+    duration_seconds: float | None
+    license: str | None
 
 
 class SourceOut(BaseModel):
@@ -43,10 +49,34 @@ class SourceOut(BaseModel):
     status: JobStatus
     error: str | None
     created_at: datetime
+    video: VideoOut | None
 
     @classmethod
     def of(cls, source: Source) -> "SourceOut":
-        return cls(**source.__dict__)
+        return cls(
+            id=source.id,
+            kind=source.kind,
+            title=source.title,
+            language=source.language,
+            status=source.status,
+            error=source.error,
+            created_at=source.created_at,
+            video=_video_out(source.video),
+        )
+
+
+def _video_out(video: VideoMetadata | None) -> VideoOut | None:
+    if video is None:
+        return None
+    return VideoOut(
+        video_id=video.video_id,
+        url=video.url,
+        channel=video.channel,
+        description=video.description,
+        published_on=video.published_on,
+        duration_seconds=video.duration_seconds,
+        license=video.license,
+    )
 
 
 class JobOut(BaseModel):
@@ -79,6 +109,10 @@ class TranscriptOut(BaseModel):
     segments: list[SegmentOut]
 
 
+class YouTubeIn(BaseModel):
+    url: str = Field(min_length=1, max_length=2000)
+
+
 class AskIn(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
 
@@ -87,6 +121,9 @@ class CitationOut(BaseModel):
     number: int
     source_id: uuid.UUID
     source_title: str
+    source_kind: SourceKind
+    channel: str | None
+    video_id: str | None
     start_seconds: float
     end_seconds: float
     quote: str
@@ -158,38 +195,54 @@ def create_app(
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         return {"status": "ready" if is_ready else "not_ready", "checks": checks}
 
-    async def start_ingestion(request: Request, adapter: SourceAdapter) -> IngestionStarted:
-        """Fetch a Source's media, record it and queue its ingestion job."""
-        pool = _pool(request)
-        source_id = uuid.uuid4()
-        try:
-            media = await adapter.fetch(source_id, settings.uploads_dir)
-        except UploadRejected as exc:
-            raise HTTPException(_REJECTION_STATUS[type(exc)], str(exc)) from exc
-
-        try:
-            source, job = await ingestion.create_source(
-                pool, source_id=source_id, kind=media.kind, title=media.title, media_path=media.path
-            )
-        except BaseException:
-            await anyio.Path(media.path).unlink(missing_ok=True)
-            raise
-
+    async def queue(request: Request, source: Source, job: IngestionJob) -> IngestionStarted:
+        """Queue a new Source's ingestion job."""
         try:
             await _queue(request).enqueue(job.id)
         except Exception as exc:
-            await ingestion.fail_job(pool, job.id, ingestion.QUEUE_FAILED)
+            await ingestion.fail_job(_pool(request), job.id, ingestion.QUEUE_FAILED)
             raise HTTPException(
                 status.HTTP_503_SERVICE_UNAVAILABLE, ingestion.QUEUE_FAILED
             ) from exc
         return IngestionStarted(source=SourceOut.of(source), job=JobOut.of(job))
 
+    def rejected(exc: SourceRejected) -> HTTPException:
+        return HTTPException(_REJECTION_STATUS[type(exc)], str(exc))
+
     @app.post("/sources", status_code=status.HTTP_202_ACCEPTED)
     async def add_upload(request: Request, file: UploadFile) -> IngestionStarted:
         """Upload an audio or video file; it is transcribed in the background."""
-        return await start_ingestion(
-            request, FileUploadAdapter(file, max_bytes=settings.max_upload_bytes)
+        source_id = uuid.uuid4()
+        adapter = FileUploadAdapter(file, max_bytes=settings.max_upload_bytes)
+        try:
+            media = await adapter.fetch(source_id, settings.uploads_dir)
+        except SourceRejected as exc:
+            raise rejected(exc) from exc
+        try:
+            source, job = await ingestion.create_source(
+                _pool(request),
+                source_id=source_id,
+                kind=media.kind,
+                title=media.title,
+                media_path=media.path,
+            )
+        except BaseException:
+            await anyio.Path(media.path).unlink(missing_ok=True)
+            raise
+        return await queue(request, source, job)
+
+    @app.post("/sources/youtube", status_code=status.HTTP_202_ACCEPTED)
+    async def add_youtube_video(request: Request, body: YouTubeIn) -> IngestionStarted:
+        """Add a YouTube video by URL. The worker downloads only its audio, transcribes it and
+        deletes it; until then the Source is titled with its URL."""
+        video_id = parse_video_id(body.url)
+        if video_id is None:
+            raise rejected(NotAYouTubeVideo())
+        url = watch_url(video_id)
+        source, job = await ingestion.create_source(
+            _pool(request), source_id=uuid.uuid4(), kind="youtube", title=url, source_url=url
         )
+        return await queue(request, source, job)
 
     @app.get("/sources")
     async def list_sources(request: Request) -> list[SourceOut]:

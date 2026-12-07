@@ -12,6 +12,7 @@ from echolens.config import Settings
 from echolens.embedders import build_embedder
 from echolens.queue import INGEST_TASK, redis_settings
 from echolens.transcribers import build_transcriber
+from echolens.youtube import YtDlpResolver
 
 log = logging.getLogger(__name__)
 
@@ -26,6 +27,8 @@ async def ingest(ctx: dict[str, Any], job_id: str) -> None:
         transcriber=ctx["transcriber"],
         embedder=ctx["embedder"],
         index=ctx["index"],
+        youtube=ctx["youtube"],
+        media_dir=ctx["media_dir"],
     )
 
 
@@ -34,8 +37,9 @@ def build_worker(
 ) -> Worker:
     """An arq worker for the ingestion queue.
 
-    Without `context` (a pool, a transcriber and an embedder), it opens its own database
-    pool and builds the configured providers. The chunk index always comes from `settings`.
+    Without `context` (a pool, a transcriber, an embedder and a YouTube resolver), it opens
+    its own database pool and builds the configured providers. The chunk index and the media
+    directory always come from `settings`.
     """
     owns_resources = context is None
 
@@ -45,6 +49,8 @@ def build_worker(
             ctx["pool"] = await db.create_pool(settings.database_url)
             ctx["transcriber"] = build_transcriber(settings)
             ctx["embedder"] = build_embedder(settings)
+            ctx["youtube"] = YtDlpResolver(max_duration_seconds=settings.max_video_seconds)
+        ctx["media_dir"] = settings.uploads_dir
         ctx["index"] = ChunkIndex(url=settings.qdrant_url, collection=settings.qdrant_collection)
         # A single worker runs at a time, so anything still transcribing was orphaned.
         if failed := await ingestion.fail_interrupted_jobs(ctx["pool"]):
@@ -57,6 +63,8 @@ def build_worker(
 
     return Worker(
         functions=[func(ingest, name=INGEST_TASK, max_tries=1)],
+        # One recording at a time: transcription takes all the CPU, or the GPU's memory.
+        max_jobs=1,
         queue_name=settings.queue_name,
         redis_settings=redis_settings(settings),
         ctx=dict(context) if context else None,

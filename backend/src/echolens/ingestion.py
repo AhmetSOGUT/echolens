@@ -14,22 +14,26 @@ import asyncpg
 from echolens.chunk_index import ChunkIndex
 from echolens.chunking import chunk_transcript
 from echolens.embedding import Embedder, EmbeddingError
+from echolens.sources import SourceKind, VideoMetadata
 from echolens.transcription import (
     Transcriber,
     TranscriptionError,
     TranscriptSegment,
 )
+from echolens.youtube import VideoUnavailable, YouTubeResolver, parse_video_id
 
 log = logging.getLogger(__name__)
 
-JobStatus = Literal["queued", "transcribing", "indexing", "ready", "failed"]
-# More kinds (YouTube) arrive with their Source adapters.
-SourceKind = Literal["upload"]
+JobStatus = Literal["queued", "downloading", "transcribing", "indexing", "ready", "failed"]
 
 QUEUE_FAILED = "Could not queue the recording for transcription. Please try again."
 # The job status of each pipeline stage, and the name its failures use
-# ("Transcription failed unexpectedly.", "Indexing was interrupted." ...).
-_STAGE_NAMES: dict[JobStatus, str] = {"transcribing": "Transcription", "indexing": "Indexing"}
+# ("Download failed unexpectedly.", "Indexing was interrupted." ...).
+_STAGE_NAMES: dict[JobStatus, str] = {
+    "downloading": "Download",
+    "transcribing": "Transcription",
+    "indexing": "Indexing",
+}
 
 
 @dataclass(frozen=True)
@@ -41,6 +45,17 @@ class Source:
     status: JobStatus
     error: str | None
     created_at: datetime
+    video: VideoMetadata | None
+
+
+@dataclass(frozen=True)
+class CitedSource:
+    """What a Citation shows about its Source."""
+
+    title: str
+    kind: SourceKind
+    channel: str | None
+    video_id: str | None
 
 
 @dataclass(frozen=True)
@@ -55,7 +70,9 @@ class IngestionJob:
 
 # The status of a Source is the status of its latest ingestion job.
 _SOURCE_SELECT = """
-SELECT s.id, s.kind, s.title, s.language, s.created_at, j.status, j.error
+SELECT s.id, s.kind, s.title, s.language, s.created_at, j.status, j.error,
+       s.video_id, s.url, s.channel, s.description, s.published_on, s.duration_seconds,
+       s.license
 FROM sources s
 JOIN LATERAL (
     SELECT status, error FROM ingestion_jobs
@@ -66,24 +83,61 @@ JOIN LATERAL (
 _JOB_COLUMNS = "id, source_id, status, error, created_at, updated_at"
 
 
+def _source(row: asyncpg.Record) -> Source:
+    video = None
+    if row["video_id"] is not None:
+        video = VideoMetadata(
+            video_id=row["video_id"],
+            url=row["url"],
+            title=row["title"],
+            channel=row["channel"],
+            description=row["description"],
+            published_on=row["published_on"],
+            duration_seconds=row["duration_seconds"],
+            license=row["license"],
+        )
+    return Source(
+        id=row["id"],
+        kind=row["kind"],
+        title=row["title"],
+        language=row["language"],
+        status=row["status"],
+        error=row["error"],
+        created_at=row["created_at"],
+        video=video,
+    )
+
+
 async def create_source(
-    pool: asyncpg.Pool, *, source_id: uuid.UUID, kind: SourceKind, title: str, media_path: Path
+    pool: asyncpg.Pool,
+    *,
+    source_id: uuid.UUID,
+    kind: SourceKind,
+    title: str,
+    media_path: Path | None = None,
+    source_url: str | None = None,
 ) -> tuple[Source, IngestionJob]:
-    """Record a new Source and its first ingestion job, queued."""
+    """Record a new Source and its first ingestion job, queued.
+
+    Give the job either its media (an upload) or the URL the worker downloads it from.
+    """
+    if (media_path is None) == (source_url is None):
+        raise ValueError("Give exactly one of media_path and source_url.")
     async with pool.acquire() as conn, conn.transaction():
         await conn.execute(
             "INSERT INTO sources (id, kind, title) VALUES ($1, $2, $3)", source_id, kind, title
         )
         job_row = await conn.fetchrow(
-            f"INSERT INTO ingestion_jobs (id, source_id, status, media_path) "
-            f"VALUES ($1, $2, 'queued', $3) RETURNING {_JOB_COLUMNS}",
+            f"INSERT INTO ingestion_jobs (id, source_id, status, media_path, source_url) "
+            f"VALUES ($1, $2, 'queued', $3, $4) RETURNING {_JOB_COLUMNS}",
             uuid.uuid4(),
             source_id,
-            str(media_path),
+            str(media_path) if media_path else None,
+            source_url,
         )
         source_row = await conn.fetchrow(f"{_SOURCE_SELECT} WHERE s.id = $1", source_id)
     assert job_row is not None and source_row is not None
-    return Source(**source_row), IngestionJob(**job_row)
+    return _source(source_row), IngestionJob(**job_row)
 
 
 async def get_job(pool: asyncpg.Pool, job_id: uuid.UUID) -> IngestionJob | None:
@@ -93,19 +147,27 @@ async def get_job(pool: asyncpg.Pool, job_id: uuid.UUID) -> IngestionJob | None:
 
 async def get_source(pool: asyncpg.Pool, source_id: uuid.UUID) -> Source | None:
     row = await pool.fetchrow(f"{_SOURCE_SELECT} WHERE s.id = $1", source_id)
-    return Source(**row) if row else None
+    return _source(row) if row else None
 
 
 async def list_sources(pool: asyncpg.Pool) -> list[Source]:
     rows = await pool.fetch(f"{_SOURCE_SELECT} ORDER BY s.created_at DESC")
-    return [Source(**row) for row in rows]
+    return [_source(row) for row in rows]
 
 
-async def get_titles(pool: asyncpg.Pool, source_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
+async def get_cited_sources(
+    pool: asyncpg.Pool, source_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, CitedSource]:
     rows = await pool.fetch(
-        "SELECT id, title FROM sources WHERE id = ANY($1::uuid[])", list(source_ids)
+        "SELECT id, title, kind, channel, video_id FROM sources WHERE id = ANY($1::uuid[])",
+        list(source_ids),
     )
-    return {row["id"]: row["title"] for row in rows}
+    return {
+        row["id"]: CitedSource(
+            title=row["title"], kind=row["kind"], channel=row["channel"], video_id=row["video_id"]
+        )
+        for row in rows
+    }
 
 
 async def get_segments(pool: asyncpg.Pool, source_id: uuid.UUID) -> list[TranscriptSegment]:
@@ -150,26 +212,36 @@ async def run_ingestion(
     transcriber: Transcriber,
     embedder: Embedder,
     index: ChunkIndex,
+    youtube: YouTubeResolver,
+    media_dir: Path,
 ) -> None:
-    """Transcribe a queued job's media, store its Transcript Segments, then chunk and index
-    them for retrieval.
+    """Download a queued job's media if it was added by URL, transcribe it, store its
+    Transcript Segments, then chunk and index them for retrieval.
 
     The job always ends `ready` or `failed`, and its media file is deleted either way.
     """
-    # Claim the job: only a queued job moves to transcribing, so a duplicate run is a no-op.
+    # Claim the job: only a queued job moves on, so a duplicate run is a no-op.
     row = await pool.fetchrow(
-        "UPDATE ingestion_jobs SET status = 'transcribing', updated_at = now() "
-        "WHERE id = $1 AND status = 'queued' RETURNING source_id, media_path",
+        "UPDATE ingestion_jobs SET updated_at = now(), status = CASE WHEN media_path IS NULL "
+        "THEN 'downloading' ELSE 'transcribing' END "
+        "WHERE id = $1 AND status = 'queued' RETURNING source_id, media_path, source_url, status",
         job_id,
     )
     if row is None:
         log.warning("ingestion job %s is missing or not queued; skipping", job_id)
         return
     source_id: uuid.UUID = row["source_id"]
-    media_path = Path(row["media_path"])
 
-    stage: JobStatus = "transcribing"
+    stage: JobStatus = row["status"]
     try:
+        if row["media_path"] is None:
+            media_path = await _download(
+                pool, job_id, source_id, row["source_url"], youtube=youtube, media_dir=media_dir
+            )
+            stage = "transcribing"
+        else:
+            media_path = Path(row["media_path"])
+
         transcript = await transcriber.transcribe(media_path)
         async with pool.acquire() as conn, conn.transaction():
             await conn.execute("DELETE FROM transcript_segments WHERE source_id = $1", source_id)
@@ -200,7 +272,7 @@ async def run_ingestion(
             "WHERE id = $1",
             job_id,
         )
-    except (TranscriptionError, EmbeddingError) as exc:
+    except (VideoUnavailable, TranscriptionError, EmbeddingError) as exc:
         await fail_job(pool, job_id, str(exc))
     except asyncio.CancelledError:
         # arq cancels jobs on timeout or shutdown; record it before letting the cancel through.
@@ -209,3 +281,48 @@ async def run_ingestion(
     except Exception:
         log.exception("ingestion crashed for job %s while %s", job_id, stage)
         await fail_job(pool, job_id, f"{_STAGE_NAMES[stage]} failed unexpectedly.")
+
+
+async def _download(
+    pool: asyncpg.Pool,
+    job_id: uuid.UUID,
+    source_id: uuid.UUID,
+    source_url: str,
+    *,
+    youtube: YouTubeResolver,
+    media_dir: Path,
+) -> Path:
+    """Download a YouTube Source's audio, record its video metadata and hand the job on to
+    transcription. Returns the audio's path."""
+    video_id = parse_video_id(source_url)
+    if video_id is None:
+        raise VideoUnavailable("That is not a YouTube video URL.")
+    await anyio.Path(media_dir).mkdir(parents=True, exist_ok=True)
+    audio = await youtube.download_audio(video_id, media_dir / str(source_id))
+    video = audio.metadata
+    try:
+        async with pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                "UPDATE sources SET title = $2, video_id = $3, url = $4, channel = $5, "
+                "description = $6, published_on = $7, duration_seconds = $8, license = $9 "
+                "WHERE id = $1",
+                source_id,
+                video.title,
+                video.video_id,
+                video.url,
+                video.channel,
+                video.description,
+                video.published_on,
+                video.duration_seconds,
+                video.license,
+            )
+            await conn.execute(
+                "UPDATE ingestion_jobs SET status = 'transcribing', media_path = $2, "
+                "updated_at = now() WHERE id = $1",
+                job_id,
+                str(audio.path),
+            )
+    except BaseException:
+        await anyio.Path(audio.path).unlink(missing_ok=True)
+        raise
+    return audio.path

@@ -1,6 +1,6 @@
-"""Source adapters: turn what the user added into media on disk plus metadata.
+"""File uploads: store an uploaded audio or video file as a Source's media.
 
-v1 has the file upload adapter; the YouTube adapter (#5) implements the same interface.
+YouTube Sources need no adapter at request time: the worker downloads them (`echolens.youtube`).
 """
 
 import uuid
@@ -11,7 +11,7 @@ from typing import Protocol
 import anyio
 from fastapi import UploadFile
 
-from echolens.ingestion import SourceKind
+from echolens.sources import SourceKind, SourceRejected
 
 _CHUNK_BYTES = 1024 * 1024
 
@@ -37,21 +37,17 @@ class SourceAdapter(Protocol):
         ...
 
 
-class UploadRejected(Exception):
-    """The upload can't become a Source. Subclasses say why."""
-
-
-class NotMedia(UploadRejected):
+class NotMedia(SourceRejected):
     def __init__(self) -> None:
         super().__init__("Only audio and video files can be uploaded.")
 
 
-class EmptyUpload(UploadRejected):
+class EmptyUpload(SourceRejected):
     def __init__(self) -> None:
         super().__init__("The file is empty.")
 
 
-class UploadTooLarge(UploadRejected):
+class UploadTooLarge(SourceRejected):
     def __init__(self) -> None:
         super().__init__("The file is too large.")
 

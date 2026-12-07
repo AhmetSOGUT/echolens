@@ -1,0 +1,117 @@
+"""The backend for the Playwright end-to-end test: the real API and ingestion worker on the
+real services, with fake providers (YouTube, transcription, embeddings, LLM).
+
+Run with `uv run uvicorn tests.e2e_server:create_e2e_app --factory --port 8100`.
+It starts from an empty archive in its own database, Redis database, queue and collection.
+"""
+
+import asyncio
+import contextlib
+import os
+import shutil
+import tempfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import asyncpg
+from fastapi import FastAPI
+from qdrant_client import AsyncQdrantClient
+
+from echolens import db
+from echolens.api import create_app
+from echolens.config import Settings
+from echolens.worker import build_worker
+from tests.fakes import (
+    SEARCH_TALK,
+    FakeEmbedder,
+    FakeGenerator,
+    FakeTranscriber,
+    FakeYouTubeResolver,
+)
+
+E2E_DATABASE = "echolens_e2e"
+E2E_REDIS_DB = 14
+WORKER_POLL_SECONDS = 0.5
+
+
+def _e2e_settings() -> Settings:
+    defaults = Settings()
+    database_base, _, _ = defaults.database_url.rpartition("/")
+    redis_base, _, _ = defaults.redis_url.rpartition("/")
+    return Settings(
+        database_url=f"{database_base}/{E2E_DATABASE}",
+        redis_url=f"{redis_base}/{E2E_REDIS_DB}",
+        data_dir=Path(tempfile.mkdtemp(prefix="echolens-e2e-")),
+        queue_name="echolens-e2e",
+        qdrant_collection="echolens-e2e",
+        cors_origins=[os.environ.get("ECHOLENS_E2E_WEB_ORIGIN", "http://localhost:3100")],
+        ask_min_score=0.1,  # the fake embedder's scores run lower than bge-m3's
+    )
+
+
+async def _reset(settings: Settings, admin_url: str) -> None:
+    """Create the e2e database if needed and empty every store."""
+    conn = await asyncpg.connect(admin_url)
+    try:
+        if not await conn.fetchval("SELECT 1 FROM pg_database WHERE datname = $1", E2E_DATABASE):
+            await conn.execute(f'CREATE DATABASE "{E2E_DATABASE}"')
+    finally:
+        await conn.close()
+
+    pool = await db.create_pool(settings.database_url)  # also migrates
+    try:
+        await pool.execute("TRUNCATE sources CASCADE")
+    finally:
+        await pool.close()
+
+    qdrant = AsyncQdrantClient(url=settings.qdrant_url)
+    try:
+        if await qdrant.collection_exists(settings.qdrant_collection):
+            await qdrant.delete_collection(settings.qdrant_collection)
+    finally:
+        await qdrant.close()
+
+
+async def _run_worker(settings: Settings) -> None:
+    """Drain the queue every half second. Burst runs avoid arq's signal handling, which
+    Windows lacks."""
+    pool = await db.create_pool(settings.database_url)
+    context = {
+        "pool": pool,
+        "transcriber": FakeTranscriber(transcript=SEARCH_TALK),
+        "embedder": FakeEmbedder(),
+        "youtube": FakeYouTubeResolver(),
+    }
+    try:
+        while True:
+            worker = build_worker(settings, context=context, burst=True)
+            try:
+                await worker.main()
+            finally:
+                await worker.pool.aclose()
+            await asyncio.sleep(WORKER_POLL_SECONDS)
+    finally:
+        await pool.close()
+
+
+def create_e2e_app() -> FastAPI:
+    settings = _e2e_settings()
+    app = create_app(settings, embedder=FakeEmbedder(), generator=FakeGenerator())
+    api_lifespan = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        await _reset(settings, Settings().database_url)
+        async with api_lifespan(app):
+            worker = asyncio.create_task(_run_worker(settings))
+            try:
+                yield
+            finally:
+                worker.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await worker
+                shutil.rmtree(settings.data_dir, ignore_errors=True)
+
+    app.router.lifespan_context = lifespan
+    return app

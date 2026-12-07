@@ -1,8 +1,5 @@
 import asyncio
-import hashlib
-import math
-import re
-from collections.abc import AsyncIterator, Awaitable, Sequence
+from collections.abc import AsyncIterator, Awaitable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 from typing import Protocol
@@ -16,10 +13,12 @@ from echolens import db
 from echolens.api import create_app
 from echolens.config import Settings
 from echolens.embedding import Embedder
-from echolens.generation import AnswerGenerator, CitableChunk, GeneratedAnswer
+from echolens.generation import AnswerGenerator
 from echolens.readiness import check_dependencies
-from echolens.transcription import Transcriber, Transcript, TranscriptSegment
+from echolens.transcription import Transcriber
 from echolens.worker import build_worker
+from echolens.youtube import YouTubeResolver
+from tests.fakes import FakeEmbedder, FakeGenerator, FakeYouTubeResolver
 
 
 class ClientFactory(Protocol):
@@ -147,77 +146,13 @@ async def client(
         yield c
 
 
-class FakeTranscriber:
-    """Deterministic stand-in for Whisper: returns a fixed Transcript, or raises a given error."""
-
-    def __init__(
-        self, transcript: Transcript | None = None, error: Exception | None = None
-    ) -> None:
-        self.transcript = transcript or Transcript(
-            language="en",
-            segments=[
-                TranscriptSegment(0.0, 4.2, "Welcome to the show."),
-                TranscriptSegment(4.2, 9.8, "Today we talk about retrieval augmented generation."),
-            ],
-        )
-        self.error = error
-        self.calls: list[Path] = []
-
-    async def transcribe(self, media_path: Path) -> Transcript:
-        self.calls.append(media_path)
-        if self.error:
-            raise self.error
-        return self.transcript
-
-
-class FakeEmbedder:
-    """Deterministic stand-in for bge-m3: a hashed bag of words, so texts that share words
-    are similar and texts that share none score 0."""
-
-    DIMENSION = 4096
-
-    def __init__(self, *, error: Exception | None = None) -> None:
-        self.error = error
-
-    def _vector(self, text: str) -> list[float]:
-        vector = [0.0] * self.DIMENSION
-        for word in re.findall(r"\w+", text.lower()):
-            bucket = int(hashlib.md5(word.encode()).hexdigest(), 16) % self.DIMENSION
-            vector[bucket] += 1.0
-        norm = math.sqrt(sum(v * v for v in vector)) or 1.0
-        return [v / norm for v in vector]
-
-    async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
-        if self.error:
-            raise self.error
-        return [self._vector(t) for t in texts]
-
-    async def embed_query(self, text: str) -> list[float]:
-        return self._vector(text)
-
-
-class FakeGenerator:
-    """Deterministic stand-in for the LLM: answers from the top passage and cites it, or
-    reports that the passages don't answer the question."""
-
-    def __init__(self, *, found: bool = True, error: Exception | None = None) -> None:
-        self.found = found
-        self.error = error
-        self.calls: list[tuple[str, list[CitableChunk]]] = []
-
-    async def answer(self, question: str, passages: list[CitableChunk]) -> GeneratedAnswer:
-        self.calls.append((question, passages))
-        if self.error:
-            raise self.error
-        if not self.found:
-            return GeneratedAnswer(found=False, text="", cited=[])
-        top = passages[0]
-        return GeneratedAnswer(found=True, text=f"{top.text} [{top.number}]", cited=[top.number])
-
-
 class WorkerRunner(Protocol):
     def __call__(
-        self, transcriber: Transcriber, *, embedder: Embedder | None = None
+        self,
+        transcriber: Transcriber,
+        *,
+        embedder: Embedder | None = None,
+        youtube: YouTubeResolver | None = None,
     ) -> Awaitable[None]: ...
 
 
@@ -225,7 +160,12 @@ class WorkerRunner(Protocol):
 def run_worker(settings: Settings) -> WorkerRunner:
     """Run the ingestion worker until the queue is empty (arq burst mode)."""
 
-    async def _run(transcriber: Transcriber, *, embedder: Embedder | None = None) -> None:
+    async def _run(
+        transcriber: Transcriber,
+        *,
+        embedder: Embedder | None = None,
+        youtube: YouTubeResolver | None = None,
+    ) -> None:
         pool = await db.create_pool(settings.database_url)
         worker = build_worker(
             settings,
@@ -233,6 +173,7 @@ def run_worker(settings: Settings) -> WorkerRunner:
                 "pool": pool,
                 "transcriber": transcriber,
                 "embedder": embedder or FakeEmbedder(),
+                "youtube": youtube or FakeYouTubeResolver(),
             },
             burst=True,
         )

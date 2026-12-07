@@ -7,7 +7,8 @@ import httpx
 
 from echolens.config import Settings
 from echolens.transcription import Transcript, TranscriptionError
-from tests.conftest import ClientFactory, FakeTranscriber, WorkerRunner
+from tests.conftest import ClientFactory, WorkerRunner
+from tests.fakes import FakeTranscriber
 
 
 async def test_uploading_a_file_creates_a_source_with_a_queued_ingestion_job(
@@ -21,6 +22,7 @@ async def test_uploading_a_file_creates_a_source_with_a_queued_ingestion_job(
     body = response.json()
     assert body["source"]["title"] == "episode-12.mp3"
     assert body["source"]["kind"] == "upload"
+    assert body["source"]["video"] is None
     assert body["source"]["status"] == "queued"
     assert body["job"]["status"] == "queued"
 

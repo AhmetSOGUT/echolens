@@ -9,6 +9,8 @@ from echolens import ingestion
 from echolens.chunk_index import ChunkIndex, ScoredChunk
 from echolens.embedding import Embedder
 from echolens.generation import AnswerGenerator, CitableChunk
+from echolens.ingestion import CitedSource
+from echolens.sources import SourceKind
 
 NOT_FOUND = "I couldn't find an answer to that in the archive."
 
@@ -20,6 +22,9 @@ class Citation:
     number: int
     source_id: uuid.UUID
     source_title: str
+    source_kind: SourceKind
+    channel: str | None  # video Sources only
+    video_id: str | None  # video Sources only: where the embedded player seeks
     start_seconds: float
     end_seconds: float
     quote: str
@@ -50,11 +55,11 @@ async def ask(
     finds the evidence insufficient, the answer is NOT_FOUND."""
     hits = await index.search(await embedder.embed_query(question), limit=top_k)
     hits = [h for h in hits if h.score >= min_score]
-    titles = await ingestion.get_titles(pool, {h.source_id for h in hits})
-    # A Source deleted after indexing has no title; its chunks are no longer evidence.
-    retrieved: dict[int, tuple[ScoredChunk, str]] = {
-        number: (hit, titles[hit.source_id])
-        for number, hit in enumerate((h for h in hits if h.source_id in titles), start=1)
+    sources = await ingestion.get_cited_sources(pool, {h.source_id for h in hits})
+    # A Source deleted after indexing is missing; its chunks are no longer evidence.
+    retrieved: dict[int, tuple[ScoredChunk, CitedSource]] = {
+        number: (hit, sources[hit.source_id])
+        for number, hit in enumerate((h for h in hits if h.source_id in sources), start=1)
     }
     if not retrieved:
         return _NOT_FOUND_ANSWER
@@ -62,8 +67,8 @@ async def ask(
     generated = await generator.answer(
         question,
         [
-            CitableChunk(number, title, hit.start_seconds, hit.end_seconds, hit.text)
-            for number, (hit, title) in retrieved.items()
+            CitableChunk(number, source.title, hit.start_seconds, hit.end_seconds, hit.text)
+            for number, (hit, source) in retrieved.items()
         ],
     )
     if not generated.found:
@@ -75,11 +80,14 @@ async def ask(
     )
 
 
-def _citation(number: int, chunk: ScoredChunk, source_title: str) -> Citation:
+def _citation(number: int, chunk: ScoredChunk, source: CitedSource) -> Citation:
     return Citation(
         number=number,
         source_id=chunk.source_id,
-        source_title=source_title,
+        source_title=source.title,
+        source_kind=source.kind,
+        channel=source.channel,
+        video_id=source.video_id,
         start_seconds=chunk.start_seconds,
         end_seconds=chunk.end_seconds,
         quote=chunk.text,
