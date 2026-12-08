@@ -29,6 +29,7 @@ from echolens.evaluation import (
     save_report,
 )
 from echolens.generation import GenerationUnavailable
+from echolens.retrieval import Retriever
 from echolens.rewriting import ConversationTurn
 from echolens.transcription import TranscriptSegment
 from tests.fakes import (
@@ -87,6 +88,10 @@ def _question(
     )
 
 
+def _retriever(index: ChunkIndex) -> Retriever:
+    return Retriever(embedder=FakeEmbedder(), index=index, top_k=2, min_score=0.01)
+
+
 @pytest.fixture
 async def index(settings: Settings) -> AsyncIterator[ChunkIndex]:
     index = ChunkIndex(url=settings.qdrant_url, collection=settings.qdrant_collection)
@@ -107,9 +112,7 @@ async def test_retrieval_is_scored_by_recall_at_k_and_mean_reciprocal_rank(
         ],
     )
 
-    report = await evaluate_retrieval(
-        golden, embedder=FakeEmbedder(), index=index, top_k=2, min_score=0.01, label="fake"
-    )
+    report = await evaluate_retrieval(golden, retriever=_retriever(index), label="fake")
 
     assert report.label == "fake"
     assert report.questions == 2
@@ -141,9 +144,7 @@ async def test_a_follow_up_is_searched_for_by_its_standalone_form_and_drafts_are
         ],
     )
 
-    report = await evaluate_retrieval(
-        golden, embedder=FakeEmbedder(), index=index, top_k=2, min_score=0.01, label="fake"
-    )
+    report = await evaluate_retrieval(golden, retriever=_retriever(index), label="fake")
 
     assert report.questions == 1
     assert report.skipped == 1
@@ -158,9 +159,7 @@ async def test_the_gate_fails_below_either_threshold_and_says_which(index: Chunk
             _question("missed", "How is Qdrant's payload stored?", "bread-talk", 15, 30),
         ],
     )
-    report = await evaluate_retrieval(
-        golden, embedder=FakeEmbedder(), index=index, top_k=2, min_score=0.01, label="fake"
-    )
+    report = await evaluate_retrieval(golden, retriever=_retriever(index), label="fake")
 
     assert gate_failures(report, k=2, min_recall=0.5, min_mrr=0.5) == []
     assert gate_failures(report, k=1, min_recall=0.8, min_mrr=0.4) == [
@@ -238,13 +237,10 @@ async def test_answers_are_judged_for_faithfulness_and_relevance_and_timed(
 
     report = await evaluate_answers(
         golden,
-        embedder=FakeEmbedder(),
-        index=index,
+        retriever=_retriever(index),
         generators=[FakeGenerator()],
         rewriters=[FakeQueryRewriter()],
         judges=[judge],
-        top_k=2,
-        min_score=0.01,
         label="fake",
     )
 
@@ -277,13 +273,10 @@ async def test_answers_no_judge_is_available_for_are_kept_but_not_judged(
 
     report = await evaluate_answers(
         golden,
-        embedder=FakeEmbedder(),
-        index=index,
+        retriever=_retriever(index),
         generators=[FakeGenerator()],
         rewriters=[FakeQueryRewriter()],
         judges=[unavailable],
-        top_k=2,
-        min_score=0.01,
         label="fake",
     )
 
@@ -312,13 +305,10 @@ async def test_a_question_whose_answer_providers_all_fail_is_left_out_and_the_re
 
     report = await evaluate_answers(
         golden,
-        embedder=FakeEmbedder(),
-        index=index,
+        retriever=_retriever(index),
         generators=[outage],
         rewriters=[FakeQueryRewriter()],
         judges=[FakeJudge()],
-        top_k=2,
-        min_score=0.01,
         label="fake",
     )
 

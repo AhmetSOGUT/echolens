@@ -16,6 +16,7 @@ from echolens.config import Settings
 from echolens.embedding import Embedder
 from echolens.generation import AnswerGenerator
 from echolens.readiness import check_dependencies
+from echolens.reranking import Reranker
 from echolens.rewriting import QueryRewriter
 from echolens.speakers import SpeakerExtractor
 from echolens.transcription import Transcriber
@@ -41,6 +42,7 @@ class ClientFactory(Protocol):
         youtube: YouTubeResolver | None = None,
         rewriter: QueryRewriter | None = None,
         rewriters: Sequence[QueryRewriter] | None = None,
+        reranker: Reranker | None = None,
         tracer_provider: TracerProvider | None = None,
     ) -> AbstractAsyncContextManager[httpx.AsyncClient]: ...
 
@@ -114,6 +116,7 @@ async def settings(_test_database: str, tmp_path: Path) -> AsyncIterator[Setting
         qdrant_collection=f"echolens-test-{tmp_path.name}",
         # The fake embedder's word-overlap scores run lower than bge-m3's cosine scores.
         ask_min_score=0.1,
+        reranker="none",  # tests that rerank pass a fake reranker
     )
     await _truncate_tables(settings.database_url)  # a crashed earlier run may have left rows
     yield settings
@@ -141,6 +144,7 @@ def make_client() -> ClientFactory:
         youtube: YouTubeResolver | None = None,
         rewriter: QueryRewriter | None = None,
         rewriters: Sequence[QueryRewriter] | None = None,
+        reranker: Reranker | None = None,
         tracer_provider: TracerProvider | None = None,
     ) -> AsyncIterator[httpx.AsyncClient]:
         app = create_app(
@@ -149,6 +153,7 @@ def make_client() -> ClientFactory:
             generators=generators or [generator or FakeGenerator()],
             youtube=youtube or FakeYouTubeResolver(),
             rewriters=rewriters or [rewriter or FakeQueryRewriter()],
+            reranker=reranker,  # None: no reranking, as the test settings say
             # Never the configured backend: tests stay offline whatever `.env` says.
             tracer_provider=tracer_provider or NoOpTracerProvider(),
         )

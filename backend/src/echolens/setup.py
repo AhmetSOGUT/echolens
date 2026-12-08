@@ -154,7 +154,8 @@ def _warn_about_embedder_switch(
     if before != after:
         console.say(
             f"Warning: this switches embeddings from {before} to {after}. Sources already "
-            "indexed can't be searched with it: delete the Qdrant collection and re-ingest them."
+            "indexed can't be searched with it until `echolens reindex` re-embeds them (in "
+            "Docker: `docker compose run --rm worker echolens reindex`)."
         )
 
 

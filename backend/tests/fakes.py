@@ -178,12 +178,16 @@ class FakeEmbedder:
         "saklanıyor": "keeps",
     }
 
-    def __init__(self, *, error: Exception | None = None) -> None:
+    def __init__(self, *, error: Exception | None = None, blind_to_numbers: bool = False) -> None:
         self.error = error
+        # Like a real embedding model, which captures meaning but not exact version numbers.
+        self.blind_to_numbers = blind_to_numbers
 
     def _vector(self, text: str) -> list[float]:
         vector = [0.0] * self.DIMENSION
         for turkish_or_english in re.findall(r"\w+", text.lower()):
+            if self.blind_to_numbers and re.search(r"\d", turkish_or_english):
+                continue
             word = self.TURKISH.get(turkish_or_english, turkish_or_english)
             bucket = int(hashlib.md5(word.encode()).hexdigest(), 16) % self.DIMENSION
             vector[bucket] += 1.0
@@ -197,6 +201,25 @@ class FakeEmbedder:
 
     async def embed_query(self, text: str) -> list[float]:
         return self._vector(text)
+
+
+class FakeReranker:
+    """Deterministic stand-in for bge-reranker: a passage containing `prefers` scores 0.9,
+    any other 0.1. Fails with `error`, when given."""
+
+    def __init__(
+        self, *, prefers: str = "", error: Exception | None = None, provider: str = "fake"
+    ) -> None:
+        self.served_by = ServedBy(provider, "fake-reranker")
+        self.prefers = prefers
+        self.error = error
+        self.calls: list[tuple[str, list[str]]] = []
+
+    async def rerank(self, query: str, passages: Sequence[str]) -> list[float]:
+        self.calls.append((query, list(passages)))
+        if self.error:
+            raise self.error
+        return [0.9 if self.prefers and self.prefers in p else 0.1 for p in passages]
 
 
 class FakeGenerator:

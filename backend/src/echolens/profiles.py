@@ -22,36 +22,40 @@ class HardwareProfile:
 CLOUD_FREE = HardwareProfile(
     "cloud-free",
     "Everything via free API tiers: Groq transcribes, Gemini embeds, Groq, Gemini and "
-    "OpenRouter answer. Nothing to download; needs Groq and Gemini keys.",
+    "OpenRouter answer; no reranking. Nothing to download; needs Groq and Gemini keys.",
     {
         "transcription_chain": ["groq"],
         "embedder": "gemini",
+        "reranker": "none",
         "generation_chain": _FREE_APIS_FOR_ANSWERS,
     },
 )
 CPU_LITE = HardwareProfile(
     "cpu-lite",
-    "Small local models on the CPU (Whisper small, bge-m3 embeddings), free APIs for "
-    "answers. Downloads about 2.7 GB.",
+    "Small local models on the CPU (Whisper small, bge-m3 embeddings and reranker), free "
+    "APIs for answers. Downloads about 3.3 GB.",
     {
         "transcription_chain": ["faster-whisper"],
         "faster_whisper_model": "small",
         "faster_whisper_device": "cpu",
         "faster_whisper_compute_type": "int8",
         "embedder": "local",
+        "reranker": "local",
         "generation_chain": _FREE_APIS_FOR_ANSWERS,
     },
 )
 GPU_4GB = HardwareProfile(
     "gpu-4gb",
     "Groq Whisper first, local Whisper large-v3-turbo on the GPU when Groq's daily limit is "
-    "reached; local bge-m3 embeddings; free APIs for answers. Downloads about 4 GB.",
+    "reached; local bge-m3 embeddings and reranker; free APIs for answers. Downloads about "
+    "4.6 GB.",
     {
         "transcription_chain": ["groq", "faster-whisper"],
         "faster_whisper_model": "large-v3-turbo",
         "faster_whisper_device": "cuda",
         "faster_whisper_compute_type": "int8_float16",
         "embedder": "local",
+        "reranker": "local",
         "generation_chain": _FREE_APIS_FOR_ANSWERS,
     },
     gpu=True,
@@ -59,15 +63,17 @@ GPU_4GB = HardwareProfile(
 )
 GPU_8GB = HardwareProfile(
     "gpu-8gb+",
-    "Fully local and offline: Whisper large-v3 on the GPU, bge-m3 embeddings, answers from "
+    "Fully local and offline: Whisper large-v3 on the GPU, bge-m3 embeddings and reranker, "
+    "answers from "
     "Qwen 2.5 7B via Ollama (install it from https://ollama.com). Free APIs can be added to "
-    "ECHOLENS_GENERATION_CHAIN as a fallback. Downloads about 10 GB.",
+    "ECHOLENS_GENERATION_CHAIN as a fallback. Downloads about 10.6 GB.",
     {
         "transcription_chain": ["faster-whisper"],
         "faster_whisper_model": "large-v3",
         "faster_whisper_device": "cuda",
         "faster_whisper_compute_type": "float16",
         "embedder": "local",
+        "reranker": "local",
         "generation_chain": ["ollama"],
         "ollama_model": "qwen2.5:7b",
     },
