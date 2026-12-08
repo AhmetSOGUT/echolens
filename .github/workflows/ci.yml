@@ -1,7 +1,11 @@
 name: CI
 
 on:
+  # Branches are tested through their pull requests, main after each merge: a push to a
+  # branch with an open pull request would otherwise run everything twice at once, and the
+  # retrieval gate's two runs would share Gemini's per-minute free-tier limit.
   push:
+    branches: [main]
   pull_request:
 
 concurrency:
