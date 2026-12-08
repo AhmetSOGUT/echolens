@@ -23,6 +23,7 @@ from echolens.evaluation.retrieval import (
     evaluate_retrieval,
     gate_failures,
     index_corpus,
+    recall_ks,
 )
 
 __all__ = [
@@ -48,6 +49,7 @@ __all__ = [
     "load_corpus",
     "load_golden_set",
     "load_report",
+    "recall_ks",
     "save_golden_set",
     "save_report",
 ]

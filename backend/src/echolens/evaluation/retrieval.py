@@ -18,7 +18,8 @@ from echolens.chunking import chunk_transcript
 from echolens.embedding import Embedder
 from echolens.evaluation.golden import Corpus, ExpectedPassage, GoldenQuestion, GoldenSet
 
-DEFAULT_KS = (1, 3, 5)
+# Recall is measured at these k (those below `top_k`) and at `top_k`.
+RECALL_KS = (1, 3, 5)
 
 
 @dataclass(frozen=True)
@@ -68,13 +69,11 @@ async def evaluate_retrieval(
     top_k: int,
     min_score: float,
     label: str,
-    ks: Sequence[int] = DEFAULT_KS,
 ) -> RetrievalReport:
-    """Index the golden set's corpus, then score retrieval for each reviewed question, with
-    Recall at each of `ks` (and at `top_k`) up to `top_k`."""
+    """Index the golden set's corpus, then score retrieval for each reviewed question."""
     await index_corpus(golden.corpus, embedder=embedder, index=index)
-    keys = {source.id: source.key for source in golden.corpus.sources}
-    cut_offs = sorted({k for k in ks if k < top_k} | {top_k})
+    keys = golden.corpus.keys_by_id()
+    cut_offs = recall_ks(top_k)
     reviewed = [q for q in golden.questions if q.reviewed]
     results = []
     for question in reviewed:
@@ -87,7 +86,9 @@ async def evaluate_retrieval(
             source_ids=set(keys),  # only this corpus, whatever else the index holds
         )
         results.append(
-            _score(question, [_passage(hit, keys[hit.source_id]) for hit in hits], cut_offs)
+            _score_question(
+                question, [_passage(hit, keys[hit.source_id]) for hit in hits], cut_offs
+            )
         )
     count = len(results)
     return RetrievalReport(
@@ -96,21 +97,31 @@ async def evaluate_retrieval(
         min_score=min_score,
         questions=count,
         skipped=len(golden.questions) - count,
-        recall_at={k: _mean([r.recall_at[k] for r in results]) for k in cut_offs},
-        mrr=_mean([r.reciprocal_rank for r in results]),
+        recall_at={k: mean([r.recall_at[k] for r in results]) for k in cut_offs},
+        mrr=mean([r.reciprocal_rank for r in results]),
         results=results,
     )
 
 
-def gate_failures(report: RetrievalReport, *, min_recall: float, min_mrr: float) -> list[str]:
+def recall_ks(top_k: int) -> list[int]:
+    """The k Recall is measured at, for a search returning `top_k` chunks."""
+    return sorted({k for k in RECALL_KS if k < top_k} | {top_k})
+
+
+def gate_failures(
+    report: RetrievalReport, *, k: int, min_recall: float, min_mrr: float
+) -> list[str]:
     """What falls below its threshold, in words; empty when the report passes. Recall is
-    checked at `top_k`."""
+    checked at `k`, one of `recall_ks(report.top_k)`."""
     failures = []
     if report.questions == 0:
         failures.append("No reviewed question was evaluated.")
-    recall = report.recall_at[report.top_k]
+    if k not in report.recall_at:
+        measured = ", ".join(map(str, report.recall_at))
+        return [*failures, f"Recall@{k} wasn't measured; choose k from {measured}."]
+    recall = report.recall_at[k]
     if recall < min_recall:
-        failures.append(f"Recall@{report.top_k} is {recall:.3f}, below {min_recall:.3f}.")
+        failures.append(f"Recall@{k} is {recall:.3f}, below {min_recall:.3f}.")
     if report.mrr < min_mrr:
         failures.append(f"MRR is {report.mrr:.3f}, below {min_mrr:.3f}.")
     return failures
@@ -121,14 +132,10 @@ def _passage(hit: ScoredChunk, source: str) -> RetrievedPassage:
 
 
 def _finds(passage: RetrievedPassage, expected: ExpectedPassage) -> bool:
-    return (
-        passage.source == expected.source
-        and passage.start_seconds < expected.end_seconds
-        and expected.start_seconds < passage.end_seconds
-    )
+    return expected.found_by(passage.source, passage.start_seconds, passage.end_seconds)
 
 
-def _score(
+def _score_question(
     question: GoldenQuestion, retrieved: list[RetrievedPassage], cut_offs: Sequence[int]
 ) -> QuestionResult:
     def recall(k: int) -> float:
@@ -151,5 +158,6 @@ def _score(
     )
 
 
-def _mean(values: Sequence[float]) -> float:
+def mean(values: Sequence[float]) -> float:
+    """The mean, or 0 when there are no values."""
     return sum(values) / len(values) if values else 0.0

@@ -39,6 +39,10 @@ class CorpusSource:
 class Corpus:
     sources: list[CorpusSource]
 
+    def keys_by_id(self) -> dict[uuid.UUID, str]:
+        """Each Source's key, by the id it is indexed under."""
+        return {source.id: source.key for source in self.sources}
+
     def source(self, key: str) -> CorpusSource:
         for source in self.sources:
             if source.key == key:
@@ -54,6 +58,14 @@ class ExpectedPassage:
     source: str  # the CorpusSource's key
     start_seconds: float
     end_seconds: float
+
+    def found_by(self, source: str, start_seconds: float, end_seconds: float) -> bool:
+        """Whether a retrieved or cited stretch of `source` overlaps this passage."""
+        return (
+            source == self.source
+            and start_seconds < self.end_seconds
+            and self.start_seconds < end_seconds
+        )
 
 
 @dataclass(frozen=True)

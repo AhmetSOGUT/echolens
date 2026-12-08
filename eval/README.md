@@ -67,8 +67,9 @@ replaces it.
 Run from `backend/`; the providers are the configured ones (`.env`).
 
 ```sh
-# Recall@k and MRR. No language model is asked. With thresholds, it fails below them.
-uv run echolens eval retrieval --golden ../eval/seed/golden.json --min-recall 0.9 --min-mrr 0.8 --out dense.json
+# Recall@k and MRR. No language model is asked. With thresholds, it fails below them
+# (Recall checked at --recall-k, default --top-k).
+uv run echolens eval retrieval --golden ../eval/seed/golden.json --top-k 8 --recall-k 1 --min-recall 0.8 --min-mrr 0.85 --out top8.json
 
 # The full evaluation: answers judged by an LLM for faithfulness and relevance, and timed.
 uv run echolens eval answers --golden ../eval/seed/golden.json --out answers.json
@@ -76,8 +77,10 @@ uv run echolens eval answers --golden ../eval/seed/golden.json --out answers.jso
 # Draft candidate questions (here 5 per Source, in Turkish) for a human to review.
 uv run echolens eval draft --corpus ../eval/seed/corpus.json --per-source 5 --language tr --out candidates.json
 
-# Compare saved reports, e.g. across retrieval configurations, as a Markdown table.
-uv run echolens eval compare dense.json hybrid.json
+# Compare saved reports, e.g. across retrieval configurations, as a Markdown table. Today a
+# configuration is the embedder (ECHOLENS_EMBEDDER), --top-k and --min-score; hybrid search
+# and reranking (#18) will add more.
+uv run echolens eval compare top5.json top8.json
 ```
 
 - **Recall@k**: the share of a question's expected passages found among the first k chunks,
@@ -86,8 +89,9 @@ uv run echolens eval compare dense.json hybrid.json
 - **Faithfulness** and **relevance**: an LLM judge's 1-5 scores, as 0-1. Faithfulness is
   averaged over the answered questions, relevance over all of them (an unanswered question
   scores 0).
-- A question whose providers were all unavailable (a rate limit, an outage) is counted under
-  Errors and left out of the averages.
+- A question whose answer providers were all unavailable (a rate limit, an outage) is counted
+  under Errors and left out of the averages; an answer no judge was available for counts as
+  answered but under Not judged, and is left out of faithfulness and relevance.
 
 The search runs with `ECHOLENS_ASK_TOP_K` and `ECHOLENS_ASK_MIN_SCORE` unless `--top-k` and
 `--min-score` say otherwise, and in a Qdrant collection of its own per embedding model
@@ -96,4 +100,6 @@ The search runs with `ECHOLENS_ASK_TOP_K` and `ECHOLENS_ASK_MIN_SCORE` unless `-
 ## CI
 
 The `backend` job runs the retrieval gate on the seed set with Gemini embeddings when the
-repository has a `GEMINI_API_KEY` secret; without it, the gate is skipped with a warning.
+repository has a `GEMINI_API_KEY` secret; without it, the gate is skipped with a warning
+(see [ADR 0005](../docs/adr/0005-retrieval-gate-with-gemini-embeddings.md)). Its search
+settings and thresholds are pinned in `.github/workflows/ci.yml`.

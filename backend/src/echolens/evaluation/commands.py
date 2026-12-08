@@ -43,7 +43,10 @@ def add_commands(commands: "argparse._SubParsersAction[argparse.ArgumentParser]"
 
     retrieval = kinds.add_parser("retrieval", help="Recall@k and MRR on a golden set")
     _golden_and_retrieval_options(retrieval)
-    retrieval.add_argument("--min-recall", type=float, help="fail below this Recall@top-k")
+    retrieval.add_argument(
+        "--recall-k", type=int, help="the k the Recall threshold applies to (default: top-k)"
+    )
+    retrieval.add_argument("--min-recall", type=float, help="fail below this Recall@k")
     retrieval.add_argument("--min-mrr", type=float, help="fail below this MRR")
 
     answers = kinds.add_parser("answers", help="faithfulness, relevance and latency")
@@ -82,8 +85,10 @@ async def run(args: argparse.Namespace, settings: Settings) -> int:
 
 
 async def _evaluate(args: argparse.Namespace, settings: Settings) -> int:
-    golden = load_golden_set(args.golden or _find(DEFAULT_GOLDEN_SET))
-    top_k = args.top_k or settings.ask_top_k
+    golden = load_golden_set(args.golden or _in_repository(DEFAULT_GOLDEN_SET))
+    top_k = settings.ask_top_k if args.top_k is None else args.top_k
+    if top_k < 1:
+        raise GoldenSetError("--top-k must be at least 1.")
     min_score = settings.ask_min_score if args.min_score is None else args.min_score
     label = args.label or f"{_embedding_model(settings)}, top {top_k}"
     embedder = build_embedder(settings)
@@ -107,6 +112,7 @@ async def _evaluate(args: argparse.Namespace, settings: Settings) -> int:
                 save_report(report, args.out)
             failures = gate_failures(
                 report,
+                k=top_k if args.recall_k is None else args.recall_k,
                 min_recall=args.min_recall if args.min_recall is not None else 0.0,
                 min_mrr=args.min_mrr if args.min_mrr is not None else 0.0,
             )
@@ -130,6 +136,8 @@ async def _evaluate(args: argparse.Namespace, settings: Settings) -> int:
         for answered in answers.results:
             if answered.error:
                 print(f"Error: {answered.id}: {answered.error}")
+            if answered.judge_error:
+                print(f"Not judged: {answered.id}: {answered.judge_error}")
         if args.out:
             save_report(answers, args.out)
         return 0
@@ -144,9 +152,7 @@ async def _draft(args: argparse.Namespace, settings: Settings) -> int:
         drafters=[ChatQuestionDrafter(c) for c in chat_clients(settings)],
         per_source=args.per_source,
         language=args.language,
-        # Relative to the candidates file, as golden set files name their corpus. Path
-        # arithmetic only: it touches no file.
-        corpus_path=Path(os.path.relpath(args.corpus, args.out.parent)).as_posix(),  # noqa: ASYNC240
+        corpus_path=_relative_to(args.corpus, args.out.parent),
     )
     save_golden_set(drafted, args.out)
     print(
@@ -156,7 +162,16 @@ async def _draft(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
-def _find(path: Path) -> Path:
+def _relative_to(path: Path, folder: Path) -> str:
+    """`path` as a golden set file in `folder` names it: relative, or absolute when it is on
+    another drive. Path arithmetic only: it touches no file."""
+    try:
+        return Path(os.path.relpath(path, folder)).as_posix()
+    except ValueError:  # Windows: another drive
+        return path.absolute().as_posix()
+
+
+def _in_repository(path: Path) -> Path:
     """A repository path, from the repository or from `backend/`."""
     return path if path.exists() or not (Path("..") / path).exists() else Path("..") / path
 

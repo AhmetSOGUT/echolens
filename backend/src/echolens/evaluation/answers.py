@@ -12,7 +12,7 @@ from echolens.chunk_index import ChunkIndex
 from echolens.embedding import Embedder, EmbeddingError
 from echolens.evaluation.golden import Corpus, GoldenQuestion, GoldenSet
 from echolens.evaluation.judging import AnswerJudge, Judgement
-from echolens.evaluation.retrieval import index_corpus
+from echolens.evaluation.retrieval import index_corpus, mean
 from echolens.generation import AnswerGenerator, GenerationError
 from echolens.ingestion import CitedSource
 from echolens.providers import ProvidersExhausted, first_available
@@ -30,8 +30,12 @@ class AnswerResult:
     latency_seconds: float
     first_token_seconds: float | None  # None when no text was streamed
     faithfulness: float | None  # None when not found, or not judged
-    relevance: float | None  # None when not judged
+    relevance: float | None  # 0 when not found; None when not judged
+    # Why asking failed (every provider unavailable): the question is left out of the report's
+    # averages, since an outage says nothing about answer quality.
     error: str | None = None
+    # Why an answer wasn't judged (every judge unavailable); it still counts as answered.
+    judge_error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -41,9 +45,12 @@ class AnswerReport:
     # Questions whose providers all failed: left out of every average below, since a
     # provider's outage says nothing about answer quality.
     errors: int
+    unjudged: int  # answers no judge was available for
     answered: float  # the share of questions answered (found)
-    faithfulness: float  # mean over the answered questions that were judged
-    relevance: float  # mean over the judged questions; an unanswered one scores 0
+    # Means over the judged answers (an unanswered question's relevance is 0); None when no
+    # answer was judged.
+    faithfulness: float | None
+    relevance: float | None
     cited_expected: float  # the share of questions citing an expected passage
     latency_mean_seconds: float
     latency_p95_seconds: float
@@ -89,14 +96,18 @@ async def evaluate_answers(
                     first_token = time.perf_counter() - started
                 elif isinstance(event, Answer):
                     answer = event
-            assert answer is not None, "ask_streaming ends with an Answer"
-            latency = time.perf_counter() - started
-            judgement = None
-            if answer.found:
-                judgement = await _judge(judges, question.question, answer)
-        except (EmbeddingError, GenerationError, ProvidersExhausted) as exc:
+        except (EmbeddingError, GenerationError) as exc:
             results.append(_failed(question, str(exc), time.perf_counter() - started))
             continue
+        if answer is None:
+            raise AssertionError("ask_streaming ends with an Answer")
+        latency = time.perf_counter() - started
+        judgement = judge_error = None
+        if answer.found:
+            try:
+                judgement = await _judge(judges, question.question, answer)
+            except (GenerationError, ProvidersExhausted) as exc:
+                judge_error = str(exc)
         results.append(
             AnswerResult(
                 id=question.id,
@@ -106,7 +117,8 @@ async def evaluate_answers(
                 latency_seconds=latency,
                 first_token_seconds=first_token,
                 faithfulness=judgement.faithfulness if judgement else None,
-                relevance=judgement.relevance if judgement else 0.0,
+                relevance=judgement.relevance if judgement else (None if answer.found else 0.0),
+                judge_error=judge_error,
             )
         )
     return _report(label, results)
@@ -143,11 +155,9 @@ async def _judge(judges: Sequence[AnswerJudge], question: str, answer: Answer) -
 
 
 def _cites_expected(answer: Answer, question: GoldenQuestion, corpus: Corpus) -> bool:
-    keys = {source.id: source.key for source in corpus.sources}
+    keys = corpus.keys_by_id()
     return any(
-        keys.get(c.source_id) == e.source
-        and c.start_seconds < e.end_seconds
-        and e.start_seconds < c.end_seconds
+        e.found_by(keys.get(c.source_id, ""), c.start_seconds, c.end_seconds)
         for c in answer.citations
         for e in question.expected
     )
@@ -171,23 +181,22 @@ def _report(label: str, results: list[AnswerResult]) -> AnswerReport:
     ok = [r for r in results if r.error is None]
     latencies = sorted(r.latency_seconds for r in ok)
     first_tokens = [r.first_token_seconds for r in ok if r.first_token_seconds is not None]
+    faithfulness = [r.faithfulness for r in ok if r.faithfulness is not None]
+    relevance = [r.relevance for r in ok if r.relevance is not None]
     return AnswerReport(
         label=label,
         questions=len(results),
         errors=len(results) - len(ok),
-        answered=_mean([1.0 if r.found else 0.0 for r in ok]),
-        faithfulness=_mean([r.faithfulness for r in ok if r.faithfulness is not None]),
-        relevance=_mean([r.relevance for r in ok if r.relevance is not None]),
-        cited_expected=_mean([1.0 if r.cited_expected else 0.0 for r in ok]),
-        latency_mean_seconds=_mean(latencies),
+        unjudged=sum(1 for r in ok if r.judge_error is not None),
+        answered=mean([1.0 if r.found else 0.0 for r in ok]),
+        faithfulness=mean(faithfulness) if faithfulness else None,
+        relevance=mean(relevance) if relevance else None,
+        cited_expected=mean([1.0 if r.cited_expected else 0.0 for r in ok]),
+        latency_mean_seconds=mean(latencies),
         latency_p95_seconds=_percentile(latencies, 0.95),
-        first_token_mean_seconds=_mean(first_tokens),
+        first_token_mean_seconds=mean(first_tokens),
         results=results,
     )
-
-
-def _mean(values: Sequence[float]) -> float:
-    return sum(values) / len(values) if values else 0.0
 
 
 def _percentile(ordered: Sequence[float], share: float) -> float:

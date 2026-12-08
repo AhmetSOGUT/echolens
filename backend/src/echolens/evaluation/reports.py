@@ -55,8 +55,8 @@ def _retrieval_table(reports: Sequence[dict[str, Any]]) -> str:
         [
             r["label"],
             str(r["questions"]),
-            *(_score(r["recall_at"].get(str(k), r["recall_at"].get(k))) for k in ks),
-            _score(r["mrr"]),
+            *(_number(r["recall_at"].get(str(k), r["recall_at"].get(k))) for k in ks),
+            _number(r["mrr"]),
         ]
         for r in reports
     ]
@@ -68,6 +68,7 @@ def _answers_table(reports: Sequence[dict[str, Any]]) -> str:
         "Configuration",
         "Questions",
         "Errors",
+        "Not judged",
         "Answered",
         "Faithfulness",
         "Relevance",
@@ -81,10 +82,11 @@ def _answers_table(reports: Sequence[dict[str, Any]]) -> str:
             r["label"],
             str(r["questions"]),
             str(r["errors"]),
-            _score(r["answered"]),
-            _score(r["faithfulness"]),
-            _score(r["relevance"]),
-            _score(r["cited_expected"]),
+            str(r["unjudged"]),
+            _number(r["answered"]),
+            _number(r["faithfulness"]),
+            _number(r["relevance"]),
+            _number(r["cited_expected"]),
             _seconds(r["latency_mean_seconds"]),
             _seconds(r["latency_p95_seconds"]),
             _seconds(r["first_token_mean_seconds"]),
@@ -100,7 +102,7 @@ def _table(header: list[str], rows: list[list[str]]) -> str:
     return lines[0] + separator + "".join(lines[1:])
 
 
-def _score(value: float | None) -> str:
+def _number(value: float | None) -> str:
     return _NONE if value is None else f"{value:.3f}"
 
 

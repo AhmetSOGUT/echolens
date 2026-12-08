@@ -162,11 +162,16 @@ async def test_the_gate_fails_below_either_threshold_and_says_which(index: Chunk
         golden, embedder=FakeEmbedder(), index=index, top_k=2, min_score=0.01, label="fake"
     )
 
-    assert gate_failures(report, min_recall=0.5, min_mrr=0.5) == []
-    assert gate_failures(report, min_recall=0.8, min_mrr=0.4) == ["Recall@2 is 0.500, below 0.800."]
-    assert gate_failures(report, min_recall=0.8, min_mrr=0.9) == [
+    assert gate_failures(report, k=2, min_recall=0.5, min_mrr=0.5) == []
+    assert gate_failures(report, k=1, min_recall=0.8, min_mrr=0.4) == [
+        "Recall@1 is 0.500, below 0.800."
+    ]
+    assert gate_failures(report, k=2, min_recall=0.8, min_mrr=0.9) == [
         "Recall@2 is 0.500, below 0.800.",
         "MRR is 0.500, below 0.900.",
+    ]
+    assert gate_failures(report, k=3, min_recall=0.0, min_mrr=0.0) == [
+        "Recall@3 wasn't measured; choose k from 1, 2."
     ]
 
 
@@ -258,7 +263,7 @@ async def test_answers_are_judged_for_faithfulness_and_relevance_and_timed(
     assert evidence == [" ".join(s.text for s in CORPUS.sources[0].segments)]
 
 
-async def test_a_question_whose_providers_all_fail_is_reported_and_the_rest_go_on(
+async def test_answers_no_judge_is_available_for_are_kept_but_not_judged(
     index: ChunkIndex,
 ) -> None:
     golden = GoldenSet(
@@ -282,11 +287,46 @@ async def test_a_question_whose_providers_all_fail_is_reported_and_the_rest_go_o
         label="fake",
     )
 
+    assert report.errors == 0
+    assert report.unjudged == 2
+    assert report.answered == 1.0
+    assert report.faithfulness is None  # nothing was judged
+    assert report.relevance is None
+    assert [r.judge_error for r in report.results] == [
+        "Every answer judging provider is unavailable right now. "
+        "fake: groq's rate limit was reached."
+    ] * 2
+
+
+async def test_a_question_whose_answer_providers_all_fail_is_left_out_and_the_rest_go_on(
+    index: ChunkIndex,
+) -> None:
+    golden = GoldenSet(
+        corpus=CORPUS,
+        questions=[
+            _question("one", "Where does Qdrant keep embeddings?", "search-talk", 0, 15),
+            _question("two", "Where does the dough rest overnight?", "bread-talk", 15, 30),
+        ],
+    )
+    outage = FakeGenerator(error=GenerationUnavailable("gemini is overloaded."))
+
+    report = await evaluate_answers(
+        golden,
+        embedder=FakeEmbedder(),
+        index=index,
+        generators=[outage],
+        rewriters=[FakeQueryRewriter()],
+        judges=[FakeJudge()],
+        top_k=2,
+        min_score=0.01,
+        label="fake",
+    )
+
+    assert report.questions == 2
     assert report.errors == 2
     assert report.answered == 0.0  # no question left to average over
     assert [r.error for r in report.results] == [
-        "Every answer judging provider is unavailable right now. "
-        "fake: groq's rate limit was reached."
+        "Every answer provider is unavailable right now. fake: gemini is overloaded."
     ] * 2
 
 
