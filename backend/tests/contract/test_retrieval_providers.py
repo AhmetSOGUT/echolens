@@ -25,7 +25,7 @@ async def test_bge_m3_matches_a_turkish_question_to_the_english_passage() -> Non
     embedder = FastEmbedEmbedder(model="BAAI/bge-m3", cache_dir=Settings().model_cache_dir)
 
     vectors = await embedder.embed_documents(PASSAGES)
-    query = await embedder.embed_query("RAG cevapları neye dayandırır?")  # noqa: RUF001
+    query = await embedder.embed_query("RAG cevapları neye dayandırır?")
 
     scores = [sum(q * d for q, d in zip(query, doc, strict=True)) for doc in vectors]
     assert len(query) == 1024

@@ -35,10 +35,15 @@ def _user_prompt(question: str, passages: list[CitableChunk]) -> str:
     blocks = [
         f"[{p.number}] {p.source_title} "
         f"({format_timestamp(p.start_seconds)}-{format_timestamp(p.end_seconds)})"
-        f"{_speakers_line(p)}\n{p.text}"
+        f"{_language_line(p)}{_speakers_line(p)}\n{p.text}"
         for p in passages
     ]
     return "Passages:\n\n" + "\n\n".join(blocks) + f"\n\nQuestion: {question}"
+
+
+def _language_line(passage: CitableChunk) -> str:
+    """ "\nLanguage: en" for a passage whose transcript's language is known, else ""."""
+    return f"\nLanguage: {passage.language}" if passage.language else ""
 
 
 def _speakers_line(passage: CitableChunk) -> str:

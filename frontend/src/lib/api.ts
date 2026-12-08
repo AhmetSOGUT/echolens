@@ -85,7 +85,10 @@ export type Citation = {
   video_id: string | null;
   start_seconds: number;
   end_seconds: number;
+  /** In the Source's language. */
   quote: string;
+  /** Into the question's language; null when the quote is already in it. */
+  translated_quote: string | null;
   score: number;
 };
 

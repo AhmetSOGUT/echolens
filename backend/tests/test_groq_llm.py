@@ -19,6 +19,7 @@ PASSAGES = [
         "Machines will compose music.",
         hosts=("Cindy Cohn",),
         guests=("Ada Lovelace",),
+        language="en",
     ),
     CitableChunk(2, "my-upload.mp3", 0.0, 30.0, "Nobody is named here."),
 ]
@@ -143,3 +144,14 @@ async def test_an_answer_cut_off_at_the_length_limit_is_a_generation_error() -> 
 
     with pytest.raises(GenerationError, match="cut off"):
         [p async for p in _generator(groq).stream("What will machines do?", PASSAGES)]
+
+
+async def test_the_answer_prompt_gives_each_passages_language_so_it_can_be_translated() -> None:
+    groq = FakeGroq(["Makineler müzik besteleyecek [1]"])
+
+    [p async for p in _generator(groq).stream("Makineler ne yapacak?", PASSAGES)]
+
+    [prompt] = groq.prompts
+    first, second = prompt.split("\n\n[2]")
+    assert "Language: en" in first
+    assert "Language:" not in second  # unknown for this upload

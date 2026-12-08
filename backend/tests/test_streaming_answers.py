@@ -149,3 +149,25 @@ async def test_an_unexpected_failure_while_answering_ends_the_stream_with_an_err
         events = await _events(client, QUESTION)
 
     assert events[-1] == ("error", {"detail": "Something went wrong while answering."})
+
+
+async def test_translations_after_the_answer_are_never_streamed_and_arrive_with_the_citations(
+    settings: Settings, make_client: ClientFactory, run_worker: WorkerRunner
+) -> None:
+    reply = [
+        "Arşive göre koleksiyonlarda [1].",
+        "\n---TRANS",
+        "LATIONS---\n[1] Qdrant bu gömmeleri",
+        " koleksiyonlarda tutar.",
+    ]
+    async with make_client(settings, generator=FakeGenerator(reply=reply)) as client:
+        await _ingest_talk(client, run_worker)
+
+        events = await _events(client, QUESTION)
+
+    *deltas, (_, answer) = events
+    shown = "".join(d["text"] for _, d in deltas)
+    assert "TRANS" not in shown and "---" not in shown and "Qdrant bu" not in shown
+    assert answer["answer"] == "Arşive göre koleksiyonlarda [1]."
+    [citation] = answer["citations"]
+    assert citation["translated_quote"] == "Qdrant bu gömmeleri koleksiyonlarda tutar."

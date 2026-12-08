@@ -159,9 +159,7 @@ export function AskView() {
                     className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800"
                   >
                     <CitationHeader citation={c} onPlay={play} />
-                    <blockquote className="mt-2 border-l-2 border-zinc-200 pl-3 text-zinc-700 dark:border-zinc-700 dark:text-zinc-300">
-                      {c.quote}
-                    </blockquote>
+                    <CitationQuote citation={c} />
                   </li>
                 ))}
               </ol>
@@ -169,6 +167,26 @@ export function AskView() {
           )}
         </section>
       )}
+    </div>
+  );
+}
+
+const QUOTE_CLASS =
+  "border-l-2 border-zinc-200 pl-3 text-zinc-700 dark:border-zinc-700 dark:text-zinc-300";
+
+/** A Citation's quote in the original language and, when the question was asked in another
+ * language, its translation, so the user can check one against the other. */
+function CitationQuote({ citation: c }: { citation: Citation }) {
+  if (c.translated_quote === null) {
+    return <blockquote className={`mt-2 ${QUOTE_CLASS}`}>{c.quote}</blockquote>;
+  }
+  return (
+    <div className="mt-2 space-y-2">
+      <blockquote className={QUOTE_CLASS}>{c.quote}</blockquote>
+      <div className="pl-3.5">
+        <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">Translation</p>
+        <p className="text-zinc-600 italic dark:text-zinc-400">{c.translated_quote}</p>
+      </div>
     </div>
   );
 }
