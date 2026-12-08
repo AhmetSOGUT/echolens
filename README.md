@@ -24,7 +24,7 @@ For YouTube videos, the background worker downloads only the audio (with [yt-dlp
 
 Multi-hour recordings work with any transcription provider. Audio over the provider's upload limit (25 MB on Groq's free tier) is re-encoded into small mono Opus parts and transcribed part by part, and the Timestamps stay on the recording's own timeline. Audio is deleted once transcribed; set `ECHOLENS_KEEP_AUDIO=true` to keep it in the data directory's `audio/` folder, named by Source id, for re-transcribing later.
 
-EchoLens has no speaker diarization, so a transcript doesn't say who is talking. Instead, an LLM reads each video's title and description and extracts its host and guest names, and answers use them when you ask "who said that?". This uses `ECHOLENS_GROQ_API_KEY`; without it, or if extraction fails, the video is still ingested, just without names.
+EchoLens has no speaker diarization, so a transcript doesn't say who is talking. Instead, an LLM reads each video's title and description and extracts its host and guest names, and answers use them when you ask "who said that?". This uses the generation chain (below); without a provider, or if extraction fails, the video is still ingested, just without names.
 
 Collections group Sources by topic ("AI Podcasts", "Course Recordings"). Pick one when you add a video, playlist or file, then ask within that Collection or across the whole archive. A Source can be in several Collections; adding a video that is already in the archive into a Collection puts the existing Source in it rather than ingesting it again. Deleting a Collection keeps its Sources. Deleting a Source removes its transcript, its search index entries and any stored audio, so it never shows up in answers again.
 
@@ -32,7 +32,9 @@ Each video's license is checked when it is ingested (YouTube sets licenses per v
 
 > **Downloading content is your responsibility.** You run EchoLens and decide what it downloads. Respect YouTube's Terms of Service and each video's license and copyright.
 
-By default, transcription runs locally with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (the model is downloaded on first use). To use Groq's free Whisper API instead, copy `.env.example` to `.env` and set `ECHOLENS_TRANSCRIBER=groq` and `ECHOLENS_GROQ_API_KEY`.
+By default, transcription runs locally with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (the model is downloaded on first use). To use Groq's free Whisper API instead, copy `.env.example` to `.env` and set `ECHOLENS_TRANSCRIPTION_CHAIN=groq,faster-whisper` and `ECHOLENS_GROQ_API_KEY`.
+
+Each capability is served by a **provider chain**, tried in order. When a provider hits its rate limit or quota, is overloaded, or has no API key, the next one takes over, and every answer says which provider and model wrote it. Answers, follow-up rewriting and speaker names use `ECHOLENS_GENERATION_CHAIN` (default `groq,gemini,openrouter`): set a free key for any of them (`ECHOLENS_GROQ_API_KEY`, `ECHOLENS_GEMINI_API_KEY`, `ECHOLENS_OPENROUTER_API_KEY`) and the others are skipped. When every provider is unavailable, the error says why for each, and when its limit resets if it says. Embeddings are not a chain: each model has its own vector space, so `ECHOLENS_EMBEDDER` picks one (`local` bge-m3 or `gemini`). See [ADR 0003](docs/adr/0003-provider-chains.md).
 
 | Service | URL |
 |---|---|
@@ -50,7 +52,7 @@ docker compose up -d postgres qdrant redis
 cd backend
 uv sync
 uv run pytest              # tests (run against the services above)
-uv run pytest -m contract  # opt-in: real providers (downloads a model and a YouTube video / uses a Groq key)
+uv run pytest -m contract  # opt-in: real providers (downloads a model and a YouTube video / uses the Groq, Gemini and OpenRouter keys that are set)
 uv run ruff check . && uv run mypy
 uv run uvicorn echolens.api:create_app --factory --reload
 # The ingestion worker runs in Docker (`docker compose up worker`): arq's signal handling needs Linux.

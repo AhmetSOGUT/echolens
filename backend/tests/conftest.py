@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncIterator, Awaitable, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 from typing import Protocol
@@ -36,8 +36,10 @@ class ClientFactory(Protocol):
         *,
         embedder: Embedder | None = None,
         generator: AnswerGenerator | None = None,
+        generators: Sequence[AnswerGenerator] | None = None,
         youtube: YouTubeResolver | None = None,
         rewriter: QueryRewriter | None = None,
+        rewriters: Sequence[QueryRewriter] | None = None,
     ) -> AbstractAsyncContextManager[httpx.AsyncClient]: ...
 
 
@@ -124,7 +126,8 @@ async def settings(_test_database: str, tmp_path: Path) -> AsyncIterator[Setting
 
 @pytest.fixture
 def make_client() -> ClientFactory:
-    """Build an in-process HTTP client for an app created with the given settings."""
+    """Build an in-process HTTP client for an app created with the given settings. A single
+    `generator` or `rewriter` is a chain of one."""
 
     @asynccontextmanager
     async def _make(
@@ -132,15 +135,17 @@ def make_client() -> ClientFactory:
         *,
         embedder: Embedder | None = None,
         generator: AnswerGenerator | None = None,
+        generators: Sequence[AnswerGenerator] | None = None,
         youtube: YouTubeResolver | None = None,
         rewriter: QueryRewriter | None = None,
+        rewriters: Sequence[QueryRewriter] | None = None,
     ) -> AsyncIterator[httpx.AsyncClient]:
         app = create_app(
             settings,
             embedder=embedder or FakeEmbedder(),
-            generator=generator or FakeGenerator(),
+            generators=generators or [generator or FakeGenerator()],
             youtube=youtube or FakeYouTubeResolver(),
-            rewriter=rewriter or FakeQueryRewriter(),
+            rewriters=rewriters or [rewriter or FakeQueryRewriter()],
         )
         transport = httpx.ASGITransport(app=app)
         async with (
@@ -160,14 +165,18 @@ async def client(
         yield c
 
 
+def _chain[P](providers: P | Sequence[P]) -> list[P]:
+    return list(providers) if isinstance(providers, Sequence) else [providers]
+
+
 class WorkerRunner(Protocol):
     def __call__(
         self,
-        transcriber: Transcriber,
+        transcriber: Transcriber | Sequence[Transcriber],
         *,
         embedder: Embedder | None = None,
         youtube: YouTubeResolver | None = None,
-        speaker_extractor: SpeakerExtractor | None = None,
+        speaker_extractor: SpeakerExtractor | Sequence[SpeakerExtractor] | None = None,
         settings: Settings = ...,
     ) -> Awaitable[None]: ...
 
@@ -175,14 +184,15 @@ class WorkerRunner(Protocol):
 @pytest.fixture
 def run_worker(settings: Settings) -> WorkerRunner:
     """Run the ingestion worker until the queue is empty (arq burst mode), with the test
-    settings or variations of them."""
+    settings or variations of them. A single transcriber or speaker extractor is a chain of
+    one."""
 
     async def _run(
-        transcriber: Transcriber,
+        transcriber: Transcriber | Sequence[Transcriber],
         *,
         embedder: Embedder | None = None,
         youtube: YouTubeResolver | None = None,
-        speaker_extractor: SpeakerExtractor | None = None,
+        speaker_extractor: SpeakerExtractor | Sequence[SpeakerExtractor] | None = None,
         settings: Settings = settings,
     ) -> None:
         pool = await db.create_pool(settings.database_url)
@@ -190,10 +200,10 @@ def run_worker(settings: Settings) -> WorkerRunner:
             settings,
             context={
                 "pool": pool,
-                "transcriber": transcriber,
+                "transcribers": _chain(transcriber),
                 "embedder": embedder or FakeEmbedder(),
                 "youtube": youtube or FakeYouTubeResolver(),
-                "speaker_extractor": speaker_extractor or FakeSpeakerExtractor(),
+                "speaker_extractors": _chain(speaker_extractor or FakeSpeakerExtractor()),
             },
             burst=True,
         )

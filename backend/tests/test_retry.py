@@ -6,12 +6,12 @@ import httpx
 
 from echolens.config import Settings
 from echolens.embedding import EmbeddingError
-from echolens.transcription import TranscriptionRateLimited
+from echolens.transcription import TranscriptionUnavailable
 from echolens.youtube import VideoUnavailable
 from tests.conftest import ClientFactory, WorkerRunner
 from tests.fakes import FakeEmbedder, FakeTranscriber, FakeYouTubeResolver
 
-RATE_LIMITED = TranscriptionRateLimited("Groq's rate limit was reached. Try again later.")
+RATE_LIMITED = TranscriptionUnavailable("Groq's rate limit was reached. Try again later.")
 
 
 async def _upload(client: httpx.AsyncClient) -> str:

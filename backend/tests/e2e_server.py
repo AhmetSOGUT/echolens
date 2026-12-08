@@ -151,10 +151,10 @@ async def _run_worker(settings: Settings) -> None:
     pool = await db.create_pool(settings.database_url)
     context = {
         "pool": pool,
-        "transcriber": E2ETranscriber(),
+        "transcribers": [E2ETranscriber()],
         "embedder": FakeEmbedder(),
         "youtube": E2EYouTubeResolver(),
-        "speaker_extractor": FakeSpeakerExtractor(),
+        "speaker_extractors": [FakeSpeakerExtractor()],
     }
     try:
         while True:
@@ -173,8 +173,8 @@ def create_e2e_app() -> FastAPI:
     app = create_app(
         settings,
         embedder=FakeEmbedder(),
-        generator=FakeGenerator(),
-        rewriter=FakeQueryRewriter(),
+        generators=[FakeGenerator(provider="groq")],
+        rewriters=[FakeQueryRewriter()],
         youtube=E2EYouTubeResolver(),
     )
     api_lifespan = app.router.lifespan_context

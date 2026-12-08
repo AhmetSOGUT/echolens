@@ -8,6 +8,7 @@ import { YouTubePlayer, type PlayerPosition } from "@/components/youtube-player"
 import { getConversation, historyOf, setConversation, useConversation } from "@/lib/conversation";
 import {
   api,
+  describeProvider,
   formatTimestamp,
   timestampHref,
   type Answer,
@@ -222,6 +223,9 @@ function AnswerBlock({
         <p className="rounded-md bg-zinc-100 px-4 py-3 text-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
           {answer.answer}
         </p>
+      )}
+      {answer.served_by && (
+        <p className="text-xs text-zinc-500">Answered by {describeProvider(answer.served_by)}</p>
       )}
       {player && <YouTubePlayer position={player} />}
       {answer.citations.length > 0 && (

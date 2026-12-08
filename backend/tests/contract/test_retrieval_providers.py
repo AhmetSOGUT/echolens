@@ -1,6 +1,7 @@
 """Contract tests against the real embedding and generation providers.
 
-Opt-in (`uv run pytest -m contract`): bge-m3 is a 2.2 GB download; Groq spends free-tier quota.
+Opt-in (`uv run pytest -m contract`): bge-m3 is a 2.2 GB download; Groq, Gemini and OpenRouter
+spend free-tier quota, and run only when their API key is set.
 """
 
 import os
@@ -9,8 +10,16 @@ import pytest
 
 from echolens.config import Settings
 from echolens.embedders.fastembed import FastEmbedEmbedder
+from echolens.embedders.gemini import GeminiEmbedder
 from echolens.generation import AnswerReader, CitableChunk, GeneratedAnswer
-from echolens.generators.groq import GroqAnswerGenerator
+from echolens.generators.chat import (
+    GEMINI,
+    GROQ,
+    OPENROUTER,
+    ChatAnswerGenerator,
+    ChatApi,
+    ChatClient,
+)
 
 pytestmark = pytest.mark.contract
 
@@ -33,11 +42,23 @@ async def test_bge_m3_matches_a_turkish_question_to_the_english_passage() -> Non
     assert scores[0] >= Settings().ask_min_score > max(scores[1:])
 
 
-@pytest.mark.skipif(not os.environ.get("ECHOLENS_GROQ_API_KEY"), reason="needs a Groq API key")
-async def test_groq_answers_from_the_passages_with_citations_or_reports_not_found() -> None:
-    generator = GroqAnswerGenerator(
-        api_key=os.environ["ECHOLENS_GROQ_API_KEY"], model=Settings().generator_model
-    )
+def _models() -> dict[str, str]:
+    settings = Settings()
+    return {
+        "groq": settings.groq_model,
+        "gemini": settings.gemini_model,
+        "openrouter": settings.openrouter_model,
+    }
+
+
+@pytest.mark.parametrize("api", [GROQ, GEMINI, OPENROUTER], ids=lambda api: api.name)
+async def test_each_chat_provider_answers_from_the_passages_with_citations_or_not_found(
+    api: ChatApi,
+) -> None:
+    api_key = os.environ.get(api.key_variable)
+    if not api_key:
+        pytest.skip(f"needs {api.key_variable}")
+    generator = ChatAnswerGenerator(ChatClient(api, api_key=api_key, model=_models()[api.name]))
     chunks = [
         CitableChunk(i, "talk.mp3", i * 10.0, i * 10.0 + 10, text)
         for i, text in enumerate(PASSAGES, 1)
@@ -55,3 +76,22 @@ async def test_groq_answers_from_the_passages_with_citations_or_reports_not_foun
     assert grounded.found and grounded.cited == [1]
     assert "[1]" in grounded.text
     assert not unanswerable.found
+
+
+@pytest.mark.skipif(
+    not os.environ.get("ECHOLENS_GEMINI_API_KEY"), reason="needs ECHOLENS_GEMINI_API_KEY"
+)
+async def test_gemini_embeddings_match_a_turkish_question_to_the_english_passage() -> None:
+    embedder = GeminiEmbedder(
+        api_key=os.environ["ECHOLENS_GEMINI_API_KEY"], model=Settings().gemini_embedding_model
+    )
+
+    vectors = await embedder.embed_documents(PASSAGES)
+    query = await embedder.embed_query("RAG cevapları neye dayandırır?")
+
+    def cosine(a: list[float], b: list[float]) -> float:
+        dot = sum(x * y for x, y in zip(a, b, strict=True))
+        return float(dot / (sum(x * x for x in a) ** 0.5 * sum(y * y for y in b) ** 0.5))
+
+    scores = [cosine(query, doc) for doc in vectors]
+    assert scores.index(max(scores)) == 0

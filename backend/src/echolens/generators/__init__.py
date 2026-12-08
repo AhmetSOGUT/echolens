@@ -1,26 +1,39 @@
-"""Answer generation providers behind the `AnswerGenerator` interface."""
+"""Language model providers (answers, query rewriting, speaker names), as ordered chains."""
 
 from echolens.config import Settings
 from echolens.generation import AnswerGenerator
+from echolens.generators.chat import (
+    CHAT_APIS,
+    ChatAnswerGenerator,
+    ChatClient,
+    ChatQueryRewriter,
+    ChatSpeakerExtractor,
+)
 from echolens.rewriting import QueryRewriter
 from echolens.speakers import SpeakerExtractor
 
 
-def build_generator(settings: Settings) -> AnswerGenerator:
-    from echolens.generators.groq import GroqAnswerGenerator
+def _clients(settings: Settings) -> list[ChatClient]:
+    """One client per provider in `ECHOLENS_GENERATION_CHAIN`, in its order."""
+    keys_and_models = {
+        "groq": (settings.groq_api_key, settings.groq_model),
+        "gemini": (settings.gemini_api_key, settings.gemini_model),
+        "openrouter": (settings.openrouter_api_key, settings.openrouter_model),
+    }
+    clients = []
+    for name in dict.fromkeys(settings.generation_chain):
+        api_key, model = keys_and_models[name]
+        clients.append(ChatClient(CHAT_APIS[name], api_key=api_key, model=model))
+    return clients
 
-    return GroqAnswerGenerator(api_key=settings.groq_api_key, model=settings.generator_model)
+
+def build_generators(settings: Settings) -> list[AnswerGenerator]:
+    return [ChatAnswerGenerator(c) for c in _clients(settings)]
 
 
-def build_rewriter(settings: Settings) -> QueryRewriter:
-    """Rewrites follow-ups with the answer generator's model (uses ECHOLENS_GROQ_API_KEY)."""
-    from echolens.generators.groq import GroqQueryRewriter
-
-    return GroqQueryRewriter(api_key=settings.groq_api_key, model=settings.generator_model)
+def build_rewriters(settings: Settings) -> list[QueryRewriter]:
+    return [ChatQueryRewriter(c) for c in _clients(settings)]
 
 
-def build_speaker_extractor(settings: Settings) -> SpeakerExtractor:
-    """Names speakers with the answer generator's model (uses ECHOLENS_GROQ_API_KEY)."""
-    from echolens.generators.groq import GroqSpeakerExtractor
-
-    return GroqSpeakerExtractor(api_key=settings.groq_api_key, model=settings.generator_model)
+def build_speaker_extractors(settings: Settings) -> list[SpeakerExtractor]:
+    return [ChatSpeakerExtractor(c) for c in _clients(settings)]

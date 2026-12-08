@@ -12,6 +12,7 @@ from typing import ClassVar
 import anyio
 
 from echolens.generation import NO_ANSWER, TRANSLATIONS, CitableChunk
+from echolens.providers import ServedBy
 from echolens.rewriting import ConversationTurn
 from echolens.sources import VideoMetadata
 from echolens.speakers import Speakers
@@ -61,7 +62,9 @@ class FakeTranscriber:
         error: BaseException | None = None,
         *,
         max_file_bytes: int | None = None,
+        provider: str = "fake",
     ) -> None:
+        self.served_by = ServedBy(provider, "fake-whisper")
         self.transcript = transcript or Transcript(
             language="en",
             segments=[
@@ -144,8 +147,13 @@ class FakeSpeakerExtractor:
     raises a given error (e.g. SpeakerExtractionError)."""
 
     def __init__(
-        self, speakers: Speakers | None = None, *, error: BaseException | None = None
+        self,
+        speakers: Speakers | None = None,
+        *,
+        error: BaseException | None = None,
+        provider: str = "fake",
     ) -> None:
+        self.served_by = ServedBy(provider, "fake-model")
         self.speakers = speakers or Speakers()
         self.error = error
         self.calls: list[tuple[str, str]] = []  # (title, description)
@@ -194,7 +202,7 @@ class FakeGenerator:
     """Deterministic stand-in for the LLM: answers from the top passage and cites it, or
     reports that the passages don't answer the question. Streams its reply word by word, or
     as the given `reply` pieces; `error_after` pieces in, it fails with `error` (at once when
-    `error_after` is 0).
+    `error_after` is 0). `provider` and `model` name it in a provider chain.
 
     A question with Turkish letters is answered in Turkish ("Arşive göre: …"), and a cited
     passage in another language is "translated" by prefixing it with "(Türkçe) "."""
@@ -206,7 +214,10 @@ class FakeGenerator:
         reply: list[str] | None = None,
         error: Exception | None = None,
         error_after: int = 0,
+        provider: str = "fake",
+        model: str = "fake-model",
     ) -> None:
+        self.served_by = ServedBy(provider, model)
         self.found = found
         self.reply = reply
         self.error = error
@@ -235,7 +246,8 @@ class FakeQueryRewriter:
     """Stand-in for the LLM that makes a follow-up standalone: crudely, by adding the last
     turn's question in brackets, "<follow-up> (<last question>)". Or raises a given error."""
 
-    def __init__(self, *, error: Exception | None = None) -> None:
+    def __init__(self, *, error: Exception | None = None, provider: str = "fake") -> None:
+        self.served_by = ServedBy(provider, "fake-model")
         self.error = error
         self.calls: list[tuple[str, list[ConversationTurn]]] = []
 

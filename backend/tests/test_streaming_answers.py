@@ -67,6 +67,8 @@ async def test_an_answer_the_evidence_does_not_support_streams_only_the_not_foun
                 "answer": "I couldn't find an answer to that in the archive.",
                 "citations": [],
                 "rewritten_query": None,
+                # It was asked, and found the evidence insufficient.
+                "served_by": {"provider": "fake", "model": "fake-model"},
             },
         )
     ]
