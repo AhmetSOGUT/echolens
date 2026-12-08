@@ -10,9 +10,9 @@ from echolens import db, ingestion
 from echolens.chunk_index import ChunkIndex
 from echolens.config import Settings
 from echolens.embedders import build_embedder
-from echolens.generators import build_speaker_extractor
+from echolens.generators import build_speaker_extractors
 from echolens.queue import INGEST_TASK, redis_settings
-from echolens.transcribers import build_transcriber
+from echolens.transcribers import build_transcribers
 from echolens.youtube import YtDlpResolver
 
 log = logging.getLogger(__name__)
@@ -25,11 +25,11 @@ async def ingest(ctx: dict[str, Any], job_id: str) -> None:
     await ingestion.run_ingestion(
         ctx["pool"],
         uuid.UUID(job_id),
-        transcriber=ctx["transcriber"],
+        transcribers=ctx["transcribers"],
         embedder=ctx["embedder"],
         index=ctx["index"],
         youtube=ctx["youtube"],
-        speaker_extractor=ctx["speaker_extractor"],
+        speaker_extractors=ctx["speaker_extractors"],
         media_dir=ctx["media_dir"],
         kept_audio_dir=ctx["kept_audio_dir"],
         license_policy=ctx["license_policy"],
@@ -41,10 +41,10 @@ def build_worker(
 ) -> Worker:
     """An arq worker for the ingestion queue.
 
-    Without `context` (a pool, a transcriber, an embedder, a YouTube resolver and a speaker
-    extractor), it opens its own database pool and builds the configured providers. The
-    chunk index, the media directory, the keep-audio setting and the license policy always
-    come from `settings`.
+    Without `context` (a pool, transcribers, an embedder, a YouTube resolver and speaker
+    extractors; the transcribers and extractors are chains, tried in order), it opens its
+    own database pool and builds the configured providers. The chunk index, the media
+    directory, the keep-audio setting and the license policy always come from `settings`.
     """
     owns_resources = context is None
 
@@ -52,10 +52,10 @@ def build_worker(
     async def on_startup(ctx: dict[Any, Any]) -> None:
         if owns_resources:
             ctx["pool"] = await db.create_pool(settings.database_url)
-            ctx["transcriber"] = build_transcriber(settings)
+            ctx["transcribers"] = build_transcribers(settings)
             ctx["embedder"] = build_embedder(settings)
             ctx["youtube"] = YtDlpResolver(max_duration_seconds=settings.max_video_seconds)
-            ctx["speaker_extractor"] = build_speaker_extractor(settings)
+            ctx["speaker_extractors"] = build_speaker_extractors(settings)
         ctx["media_dir"] = settings.uploads_dir
         ctx["license_policy"] = settings.license_policy
         ctx["kept_audio_dir"] = settings.kept_audio_dir if settings.keep_audio else None

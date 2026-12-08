@@ -6,9 +6,11 @@ from typing import Any
 
 import anyio
 
+from echolens.providers import ServedBy
 from echolens.transcription import (
     Transcript,
     TranscriptionError,
+    TranscriptionUnavailable,
     TranscriptSegment,
 )
 
@@ -24,13 +26,17 @@ class FasterWhisperTranscriber:
         self._lock = threading.Lock()
         self.max_file_bytes: int | None = None  # local files of any size
 
+    @property
+    def served_by(self) -> ServedBy:
+        return ServedBy("faster-whisper", self._model_name)
+
     def _load(self) -> Any:
         with self._lock:
             if self._model is None:
                 try:
                     from faster_whisper import WhisperModel
                 except ImportError as exc:
-                    raise TranscriptionError(
+                    raise TranscriptionUnavailable(
                         "faster-whisper is not installed. Install the `local` extra."
                     ) from exc
                 self._model = WhisperModel(

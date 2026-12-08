@@ -1,7 +1,7 @@
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from typing import Annotated
@@ -19,7 +19,7 @@ from echolens.config import Settings
 from echolens.embedders import build_embedder
 from echolens.embedding import Embedder, EmbeddingError
 from echolens.generation import AnswerGenerator, GenerationError
-from echolens.generators import build_generator, build_rewriter
+from echolens.generators import build_generators, build_rewriters
 from echolens.ingestion import IngestionJob, JobStatus, Source
 from echolens.licensing import license_warning
 from echolens.queue import IngestionQueue
@@ -209,12 +209,19 @@ class CitationOut(BaseModel):
     score: float
 
 
+class ServedByOut(BaseModel):
+    provider: str
+    model: str
+
+
 class AnswerOut(BaseModel):
     found: bool
     answer: str
     citations: list[CitationOut]
     # What a follow-up was rewritten into and searched for; null for a first question.
     rewritten_query: str | None
+    # The provider and model that generated the answer; null when none was asked.
+    served_by: ServedByOut | None
 
     @classmethod
     def of(cls, answer: asking.Answer) -> "AnswerOut":
@@ -223,6 +230,7 @@ class AnswerOut(BaseModel):
             answer=answer.text,
             citations=[CitationOut(**c.__dict__) for c in answer.citations],
             rewritten_query=answer.rewritten_query,
+            served_by=ServedByOut(**answer.served_by.__dict__) if answer.served_by else None,
         )
 
 
@@ -280,15 +288,15 @@ def create_app(
     settings: Settings | None = None,
     *,
     embedder: Embedder | None = None,
-    generator: AnswerGenerator | None = None,
+    generators: Sequence[AnswerGenerator] | None = None,
     youtube: YouTubeResolver | None = None,
-    rewriter: QueryRewriter | None = None,
+    rewriters: Sequence[QueryRewriter] | None = None,
 ) -> FastAPI:
     """The EchoLens API. Providers default to the configured ones; tests pass fakes."""
     settings = settings or Settings()
     embedder = embedder or build_embedder(settings)
-    generator = generator or build_generator(settings)
-    rewriter = rewriter or build_rewriter(settings)
+    generators = generators or build_generators(settings)
+    rewriters = rewriters or build_rewriters(settings)
     youtube = youtube or YtDlpResolver(max_duration_seconds=settings.max_video_seconds)
 
     @asynccontextmanager
@@ -502,12 +510,12 @@ def create_app(
             pool=_pool(request),
             embedder=embedder,
             index=request.app.state.index,
-            generator=generator,
+            generators=generators,
             top_k=settings.ask_top_k,
             min_score=settings.ask_min_score,
             source_ids=source_ids,
             history=_recent_turns(body.history, settings.ask_history_turns),
-            rewriter=rewriter,
+            rewriters=rewriters,
         )
         if "text/event-stream" in request.headers.get("accept", ""):
             return StreamingResponse(

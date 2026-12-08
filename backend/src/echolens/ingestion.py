@@ -5,7 +5,7 @@ import functools
 import logging
 import shutil
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -21,6 +21,7 @@ from echolens.chunk_index import ChunkIndex
 from echolens.chunking import chunk_transcript
 from echolens.embedding import Embedder, EmbeddingError
 from echolens.licensing import LicensePolicy, LicenseRejected, check_license
+from echolens.providers import ProvidersExhausted, first_available
 from echolens.sources import SourceKind, VideoMetadata
 from echolens.speakers import SpeakerExtractionError, SpeakerExtractor, Speakers
 from echolens.transcription import (
@@ -370,11 +371,11 @@ async def run_ingestion(
     pool: asyncpg.Pool,
     job_id: uuid.UUID,
     *,
-    transcriber: Transcriber,
+    transcribers: Sequence[Transcriber],
     embedder: Embedder,
     index: ChunkIndex,
     youtube: YouTubeResolver,
-    speaker_extractor: SpeakerExtractor,
+    speaker_extractors: Sequence[SpeakerExtractor],
     media_dir: Path,
     kept_audio_dir: Path | None = None,
     license_policy: LicensePolicy = "warn",
@@ -422,11 +423,11 @@ async def run_ingestion(
                 )
                 media_path = audio.path
                 stage = "transcribing"
-                await _name_speakers(pool, source_id, audio.metadata, speaker_extractor)
+                await _name_speakers(pool, source_id, audio.metadata, speaker_extractors)
             else:
                 media_path = Path(row["media_path"])
 
-            transcript = await transcribe_recording(transcriber, media_path)
+            transcript = await transcribe_recording(transcribers, media_path)
             async with pool.acquire() as conn, conn.transaction():
                 # Lock the job: if the Source was deleted meanwhile it is gone, and a delete
                 # from now on waits for this to commit, then deletes what it stored.
@@ -543,13 +544,19 @@ async def _download(
 
 
 async def _name_speakers(
-    pool: asyncpg.Pool, source_id: uuid.UUID, video: VideoMetadata, extractor: SpeakerExtractor
+    pool: asyncpg.Pool,
+    source_id: uuid.UUID,
+    video: VideoMetadata,
+    extractors: Sequence[SpeakerExtractor],
 ) -> None:
-    """Store the host and guest names the video's title and description mention. A failure
-    leaves the Source without names; it never fails the ingestion."""
+    """Store the host and guest names the video's title and description mention, as named
+    by the first extractor in the chain that is available. A failure leaves the Source
+    without names; it never fails the ingestion."""
     try:
-        speakers = await extractor.extract(video.title, video.description)
-    except SpeakerExtractionError as exc:  # expected: no API key, rate limit...
+        speakers, _ = await first_available(
+            "speaker name", extractors, lambda e: e.extract(video.title, video.description)
+        )
+    except (SpeakerExtractionError, ProvidersExhausted) as exc:  # expected: no API key...
         log.warning("no speaker names for Source %s: %s", source_id, exc)
         return
     except Exception:

@@ -67,6 +67,7 @@ async def test_a_question_the_archive_cannot_answer_is_reported_as_not_found(
         "answer": "I couldn't find an answer to that in the archive.",
         "citations": [],
         "rewritten_query": None,
+        "served_by": None,
     }
     assert generator.calls == []  # nothing relevant was retrieved, so the LLM isn't asked
 

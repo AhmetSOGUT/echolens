@@ -37,7 +37,7 @@ services:
   api: &backend
     build: ./backend
     env_file:
-      # Optional overrides such as ECHOLENS_TRANSCRIBER=groq and ECHOLENS_GROQ_API_KEY.
+      # Optional overrides such as ECHOLENS_TRANSCRIPTION_CHAIN=groq,faster-whisper and API keys.
       - path: .env
         required: false
     environment:

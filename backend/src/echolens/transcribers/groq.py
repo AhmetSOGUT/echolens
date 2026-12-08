@@ -9,10 +9,11 @@ from typing import Any
 import anyio
 import httpx
 
+from echolens.providers import ServedBy, retry_after
 from echolens.transcription import (
     Transcript,
     TranscriptionError,
-    TranscriptionRateLimited,
+    TranscriptionUnavailable,
     TranscriptSegment,
 )
 
@@ -47,7 +48,7 @@ class GroqWhisperTranscriber:
     def __init__(
         self,
         *,
-        api_key: str,
+        api_key: str | None,
         model: str,
         timeout_seconds: float = 600,
         transport: httpx.AsyncBaseTransport | None = None,  # tests pass a fake Groq
@@ -58,7 +59,13 @@ class GroqWhisperTranscriber:
         self._transport = transport
         self.max_file_bytes: int | None = MAX_FILE_BYTES
 
+    @property
+    def served_by(self) -> ServedBy:
+        return ServedBy("groq", self._model)
+
     async def transcribe(self, media_path: Path) -> Transcript:
+        if not self._api_key:
+            raise TranscriptionUnavailable("Groq needs an API key: set ECHOLENS_GROQ_API_KEY.")
         audio = await anyio.Path(media_path).read_bytes()
         try:
             async with httpx.AsyncClient(
@@ -80,7 +87,10 @@ class GroqWhisperTranscriber:
         if response.status_code == 413:
             raise TranscriptionError("The file is larger than Groq's 25 MB upload limit.")
         if response.status_code == 429:
-            raise TranscriptionRateLimited("Groq's rate limit was reached. Try again later.")
+            raise TranscriptionUnavailable(
+                "Groq's rate limit or quota was reached.",
+                retry_after_seconds=retry_after(response.headers.get("retry-after")),
+            )
         if response.status_code >= 400:
             raise TranscriptionError(f"Groq rejected the file (HTTP {response.status_code}).")
 

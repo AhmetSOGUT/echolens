@@ -18,8 +18,9 @@ test("a follow-up is answered from the conversation, which survives a reload unt
   const turns = page.getByTestId("turn");
   await expect(turns).toHaveCount(1);
   await expect(turns.first().locator("#citation-1-1")).toBeVisible();
-  // The first question is searched for as asked.
+  // The first question is searched for as asked, and the answer says which provider wrote it.
   await expect(turns.first()).not.toContainText("Searched for");
+  await expect(turns.first()).toContainText("Answered by Groq (fake-model)");
 
   // A follow-up: the fake LLM rewrites it with the last question, and that is shown.
   await question.fill("Who said that?");

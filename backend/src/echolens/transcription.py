@@ -1,6 +1,8 @@
 """The transcription capability: audio in, timestamped Transcript Segments out."""
 
+import logging
 import shutil
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -9,6 +11,9 @@ import anyio
 import anyio.to_thread
 
 from echolens.audio import OPUS_BYTES_PER_SECOND, split_audio
+from echolens.providers import ProvidersExhausted, ProviderUnavailable, ServedBy, first_available
+
+log = logging.getLogger(__name__)
 
 # Parts are at most this long, so a recording is cut in few places (mid-sentence cuts can
 # cost a word or two).
@@ -32,12 +37,17 @@ class TranscriptionError(Exception):
     """A transcription failed for a reason worth showing to the user."""
 
 
-class TranscriptionRateLimited(TranscriptionError):
-    """The provider's rate limit or quota was hit; another provider may still work."""
+class TranscriptionUnavailable(TranscriptionError, ProviderUnavailable):
+    """The provider's rate limit or quota was hit, or it isn't set up; the next provider in
+    the chain is tried."""
 
 
 class Transcriber(Protocol):
-    """Turns an audio or video file into a timestamped Transcript."""
+    """Turns an audio or video file into a timestamped Transcript. Raises
+    TranscriptionUnavailable when it can't serve right now."""
+
+    @property
+    def served_by(self) -> ServedBy: ...
 
     # The largest file the provider accepts, or None when it has no limit.
     max_file_bytes: int | None
@@ -50,8 +60,22 @@ def parts_dir_for(media_path: Path) -> Path:
     return media_path.with_name(f"{media_path.name}.parts")
 
 
-async def transcribe_recording(transcriber: Transcriber, media_path: Path) -> Transcript:
-    """Transcribe a recording of any length.
+async def transcribe_recording(transcribers: Sequence[Transcriber], media_path: Path) -> Transcript:
+    """Transcribe a recording of any length with the first transcriber in the chain that is
+    available. One that becomes unavailable part-way hands the whole recording on to the
+    next."""
+    try:
+        transcript, served_by = await first_available(
+            "transcription", transcribers, lambda t: _transcribe_with(t, media_path)
+        )
+    except ProvidersExhausted as exc:
+        raise TranscriptionError(str(exc)) from exc
+    log.info("transcribed %s with %s (%s)", media_path.name, served_by.provider, served_by.model)
+    return transcript
+
+
+async def _transcribe_with(transcriber: Transcriber, media_path: Path) -> Transcript:
+    """Transcribe a recording of any length with one transcriber.
 
     A file over the transcriber's upload limit is re-encoded into small Opus parts next to
     it, transcribed part by part, and the parts' Transcript Segments are shifted back onto

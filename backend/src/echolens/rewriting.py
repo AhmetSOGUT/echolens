@@ -6,6 +6,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
+from echolens.providers import ServedBy
+
 
 @dataclass(frozen=True)
 class ConversationTurn:
@@ -19,6 +21,9 @@ class ConversationTurn:
 class QueryRewriter(Protocol):
     """Rewrites a follow-up into a question that can be understood without the conversation,
     in the follow-up's language. `history` is oldest first, and never empty. Raises
-    `GenerationError` when it fails."""
+    `GenerationError` when it fails: `GenerationUnavailable` when it can't serve right now."""
+
+    @property
+    def served_by(self) -> ServedBy: ...
 
     async def rewrite(self, question: str, history: Sequence[ConversationTurn]) -> str: ...

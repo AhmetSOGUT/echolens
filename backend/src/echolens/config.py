@@ -1,9 +1,13 @@
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from echolens.licensing import LicensePolicy
+
+TranscriptionProvider = Literal["faster-whisper", "groq"]
+GenerationProvider = Literal["groq", "gemini", "openrouter"]
 
 
 class Settings(BaseSettings):
@@ -32,9 +36,25 @@ class Settings(BaseSettings):
     # warns about those that aren't Creative Commons; "cc-only" (the public demo) refuses them.
     license_policy: LicensePolicy = "warn"
 
-    # Transcription
-    transcriber: Literal["faster-whisper", "groq"] = "faster-whisper"
+    # Provider chains, comma-separated, tried in order: when a provider's rate limit or quota
+    # is hit, or it isn't set up (no API key), the next one takes over.
+    transcription_chain: Annotated[list[TranscriptionProvider], NoDecode] = ["faster-whisper"]
+    # Answers, follow-up rewriting and speaker names.
+    generation_chain: Annotated[list[GenerationProvider], NoDecode] = [
+        "groq",
+        "gemini",
+        "openrouter",
+    ]
+
+    # Providers' keys and models
     groq_api_key: str | None = None
+    groq_model: str = "openai/gpt-oss-120b"
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-flash-lite-latest"
+    openrouter_api_key: str | None = None
+    openrouter_model: str = "openai/gpt-oss-120b:free"
+
+    # Transcription
     groq_whisper_model: str = "whisper-large-v3-turbo"
     faster_whisper_model: str = "small"
     faster_whisper_device: str = "auto"
@@ -42,15 +62,24 @@ class Settings(BaseSettings):
 
     # Indexing and retrieval
     qdrant_collection: str = "echolens_chunks"
+    # "local": bge-m3 on this machine (`embedding_model`); "gemini": Google's API (free tier,
+    # `gemini_embedding_model`). Not a chain: switching needs a re-index (see ADR 0003).
+    embedder: Literal["local", "gemini"] = "local"
     embedding_model: str = "BAAI/bge-m3"
+    gemini_embedding_model: str = "gemini-embedding-001"
     model_cache_dir: Path | None = None  # where local models are downloaded; Docker: /models
     ask_top_k: int = 8
     ask_min_score: float = 0.4  # bge-m3 cosine similarity below this counts as irrelevant
     # How many of the conversation's last turns a follow-up is rewritten with.
     ask_history_turns: int = 3
 
-    # Answer generation (Groq free tier; uses ECHOLENS_GROQ_API_KEY)
-    generator_model: str = "openai/gpt-oss-120b"
+    @field_validator("transcription_chain", "generation_chain", mode="before")
+    @classmethod
+    def _comma_separated(cls, value: object) -> object:
+        """`groq, gemini` in the environment: a list of provider names."""
+        if isinstance(value, str):
+            return [name.strip() for name in value.split(",") if name.strip()]
+        return value
 
     @property
     def uploads_dir(self) -> Path:

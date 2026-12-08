@@ -98,7 +98,23 @@ export type Answer = {
   citations: Citation[];
   /** What a follow-up was rewritten into and searched for; null for a first question. */
   rewritten_query: string | null;
+  /** The provider and model that generated the answer; null when none was asked. */
+  served_by: ServedBy | null;
 };
+
+/** A provider in a provider chain, as named in its setting (e.g. "groq"), and its model. */
+export type ServedBy = { provider: string; model: string };
+
+const PROVIDER_NAMES: Record<string, string> = {
+  groq: "Groq",
+  gemini: "Gemini",
+  openrouter: "OpenRouter",
+};
+
+/** "Groq (openai/gpt-oss-120b)" */
+export function describeProvider(servedBy: ServedBy): string {
+  return `${PROVIDER_NAMES[servedBy.provider] ?? servedBy.provider} (${servedBy.model})`;
+}
 
 /** An earlier question in the conversation and the answer it got. */
 export type ConversationTurn = {

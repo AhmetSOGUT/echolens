@@ -6,6 +6,8 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from echolens.providers import ProviderUnavailable, ServedBy
+
 NO_ANSWER = "NO_ANSWER"
 """What a generator replies, alone, when the passages don't answer the question."""
 
@@ -64,13 +66,22 @@ class GenerationError(Exception):
     """Generation failed for a reason worth showing to the user."""
 
 
+class GenerationUnavailable(GenerationError, ProviderUnavailable):
+    """The provider's rate limit or quota was hit, or it isn't set up; the next provider in
+    the chain is tried."""
+
+
 class AnswerCutOff(GenerationError):
     """The reply stopped at the generator's length limit, before it was complete."""
 
 
 class AnswerGenerator(Protocol):
     """Answers only from the given passages, citing them with [number] markers, in the
-    `REPLY_FORMAT`. Yields the reply's text as it is generated."""
+    `REPLY_FORMAT`. Yields the reply's text as it is generated. Raises
+    GenerationUnavailable, before yielding anything, when it can't serve right now."""
+
+    @property
+    def served_by(self) -> ServedBy: ...
 
     def stream(self, question: str, passages: list[CitableChunk]) -> AsyncIterator[str]: ...
 
