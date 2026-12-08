@@ -1,6 +1,6 @@
 import warnings
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -106,9 +106,10 @@ class Settings(BaseSettings):
         return value
 
     @classmethod
-    def from_file(cls, env_file: Path) -> "Settings":
-        """The settings in `env_file` (rather than the default `.env`), under the environment."""
-        return cls(_env_file=env_file)  # type: ignore[call-arg]
+    def from_file(cls, env_file: Path, **overrides: Any) -> "Settings":
+        """The settings in `env_file` (rather than the default `.env`), under the environment;
+        `overrides` win over both."""
+        return cls(_env_file=env_file, **overrides)  # type: ignore[call-arg]
 
     @property
     def uploads_dir(self) -> Path:

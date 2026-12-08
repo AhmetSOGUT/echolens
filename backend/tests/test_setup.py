@@ -12,21 +12,21 @@ from echolens.models import ModelDownload, ModelDownloadError
 from echolens.setup import run_setup
 
 GTX_1650_LAPTOP = HardwareFacts(
-    gpus=[GpuFacts("NVIDIA GeForce GTX 1650", vram_gb=4.0)],
+    gpus=(GpuFacts("NVIDIA GeForce GTX 1650", vram_gb=4.0),),
     ram_gb=16,
     cpu_cores=8,
     cpu_name="Intel Core i5-10300H",
 )
 RTX_4070_DESKTOP = HardwareFacts(
-    gpus=[GpuFacts("NVIDIA GeForce RTX 4070", vram_gb=12.0)],
+    gpus=(GpuFacts("NVIDIA GeForce RTX 4070", vram_gb=12.0),),
     ram_gb=32,
     cpu_cores=16,
     cpu_name="AMD Ryzen 7 7700X",
 )
-OFFICE_LAPTOP = HardwareFacts(gpus=[], ram_gb=16, cpu_cores=8, cpu_name="Intel Core i7-1165G7")
-OLD_NETBOOK = HardwareFacts(gpus=[], ram_gb=4, cpu_cores=2, cpu_name="Intel Celeron N4020")
+OFFICE_LAPTOP = HardwareFacts(gpus=(), ram_gb=16, cpu_cores=8, cpu_name="Intel Core i7-1165G7")
+OLD_NETBOOK = HardwareFacts(gpus=(), ram_gb=4, cpu_cores=2, cpu_name="Intel Celeron N4020")
 GPU_WITH_LITTLE_RAM = HardwareFacts(
-    gpus=[GpuFacts("NVIDIA GeForce GTX 1050 Ti", vram_gb=4.0)],
+    gpus=(GpuFacts("NVIDIA GeForce GTX 1050 Ti", vram_gb=4.0),),
     ram_gb=4,
     cpu_cores=4,
     cpu_name="Intel Core i5-7300HQ",
@@ -116,6 +116,26 @@ def test_enter_accepts_the_recommended_profile_and_writes_its_provider_chains(
     assert config["ECHOLENS_FASTER_WHISPER_DEVICE"] == "cuda"
 
 
+@pytest.mark.parametrize(
+    ("profile", "transcription", "embedder", "generation"),
+    [
+        ("cloud-free", "groq", "gemini", "groq,gemini,openrouter"),
+        ("cpu-lite", "faster-whisper", "local", "groq,gemini,openrouter"),
+        ("gpu-4gb", "groq,faster-whisper", "local", "groq,gemini,openrouter"),
+        ("gpu-8gb+", "faster-whisper", "local", "ollama"),
+    ],
+)
+def test_each_profile_writes_its_provider_chains(
+    profile: str, transcription: str, embedder: str, generation: str, tmp_path: Path
+) -> None:
+    _setup(RTX_4070_DESKTOP, tmp_path / ".env", [profile])
+
+    config = _config(tmp_path / ".env")
+    assert config["ECHOLENS_TRANSCRIPTION_CHAIN"] == transcription
+    assert config["ECHOLENS_EMBEDDER"] == embedder
+    assert config["ECHOLENS_GENERATION_CHAIN"] == generation
+
+
 def test_the_user_can_override_the_recommended_profile(tmp_path: Path) -> None:
     console, _ = _setup(GTX_1650_LAPTOP, tmp_path / ".env", ["cloud-free"])
 
@@ -202,6 +222,20 @@ def test_only_the_chosen_profile_s_models_are_downloaded(
     _, downloader = _setup(RTX_4070_DESKTOP, tmp_path / ".env", [profile])
 
     assert downloader.downloaded == downloads
+
+
+def test_the_shell_s_settings_do_not_change_the_profile_s_download_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ECHOLENS_TRANSCRIPTION_CHAIN", "groq")
+    monkeypatch.setenv("ECHOLENS_EMBEDDER", "gemini")
+
+    _, downloader = _setup(OFFICE_LAPTOP, tmp_path / ".env", ["cpu-lite"])
+
+    assert downloader.downloaded == [
+        ModelDownload("whisper", "small"),
+        ModelDownload("embedding", "BAAI/bge-m3"),
+    ]
 
 
 def test_models_can_be_left_for_later(tmp_path: Path) -> None:

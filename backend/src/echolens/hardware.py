@@ -7,6 +7,8 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 
+import psutil
+
 
 @dataclass(frozen=True)
 class GpuFacts:
@@ -16,7 +18,7 @@ class GpuFacts:
 
 @dataclass(frozen=True)
 class HardwareFacts:
-    gpus: list[GpuFacts]  # NVIDIA only: faster-whisper (CTranslate2) runs on CUDA
+    gpus: tuple[GpuFacts, ...]  # NVIDIA only: faster-whisper (CTranslate2) runs on CUDA
     ram_gb: float
     cpu_cores: int
     cpu_name: str
@@ -28,7 +30,7 @@ class HardwareFacts:
 
 def detect_hardware() -> HardwareFacts:
     return HardwareFacts(
-        gpus=_nvidia_gpus(),
+        gpus=tuple(_nvidia_gpus()),
         ram_gb=_ram_gb(),
         cpu_cores=os.cpu_count() or 1,
         cpu_name=platform.processor() or platform.machine() or "unknown CPU",
@@ -60,6 +62,4 @@ def _nvidia_gpus() -> list[GpuFacts]:
 
 
 def _ram_gb() -> float:
-    import psutil
-
     return round(psutil.virtual_memory().total / 1024**3, 1)

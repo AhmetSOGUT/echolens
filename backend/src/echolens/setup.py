@@ -24,6 +24,8 @@ class ApiKey:
 
 
 API_KEYS = {
+    # Groq's terms say it doesn't train on what it is sent; Gemini's free tier and the hosts
+    # of OpenRouter's free models may.
     "groq": ApiKey("Groq", "ECHOLENS_GROQ_API_KEY", "https://console.groq.com/keys", False),
     "gemini": ApiKey(
         "Gemini", "ECHOLENS_GEMINI_API_KEY", "https://aistudio.google.com/apikey", True
@@ -62,7 +64,9 @@ def run_setup(
     keys = _ask_for_keys(console, chosen, config)
     update_config_file(env_file, _config_values(chosen) | keys)
     console.say(f"Wrote the {chosen.name} profile's settings to {env_file}.")
-    download_models(Settings.from_file(env_file), console, downloader, download=download)
+    # The profile's own settings win over the environment: its models, not a shell's.
+    settings = Settings.from_file(env_file, **chosen.settings)
+    download_models(settings, console, downloader, download=download)
     return chosen
 
 

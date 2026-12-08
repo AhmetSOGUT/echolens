@@ -3,15 +3,22 @@
 from pathlib import Path
 
 
+def _setting_name(line: str) -> str | None:
+    """The name a `NAME=value` line sets; None for comments and other lines."""
+    name, separator, _ = line.partition("=")
+    if not separator or line.lstrip().startswith("#"):
+        return None
+    return name.strip()
+
+
 def read_config_file(path: Path) -> dict[str, str]:
     """The file's active settings; none when it doesn't exist."""
     if not path.exists():
         return {}
     values = {}
     for line in path.read_text(encoding="utf-8").splitlines():
-        name, separator, value = line.partition("=")
-        if separator and not line.lstrip().startswith("#"):
-            values[name.strip()] = value.strip()
+        if name := _setting_name(line):
+            values[name] = line.partition("=")[2].strip()
     return values
 
 
@@ -21,9 +28,8 @@ def update_config_file(path: Path, values: dict[str, str]) -> None:
     lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
     remaining = dict(values)
     for i, line in enumerate(lines):
-        name, separator, _ = line.partition("=")
-        if separator and not line.lstrip().startswith("#") and name.strip() in remaining:
-            lines[i] = f"{name.strip()}={remaining.pop(name.strip())}"
+        if (name := _setting_name(line)) in remaining:
+            lines[i] = f"{name}={remaining.pop(name)}"
     if remaining:
         if lines and lines[-1].strip():
             lines.append("")

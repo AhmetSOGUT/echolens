@@ -85,7 +85,7 @@ class LocalModelDownloader:
             raise ModelDownloadError(f"{name} could not be downloaded: {exc}") from exc
 
     def _ollama(self, name: str) -> None:
-        url = f"{self._settings.ollama_url}/api/pull"
+        url = f"{self._settings.ollama_url.rstrip('/')}/api/pull"
         try:
             response = httpx.post(url, json={"model": name, "stream": False}, timeout=None)
         except httpx.HTTPError as exc:

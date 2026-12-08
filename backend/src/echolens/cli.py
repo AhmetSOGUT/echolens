@@ -66,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
         arrived = download_models(settings, console, LocalModelDownloader(settings))
         return 0 if arrived else 1
     except (KeyboardInterrupt, EOFError):
-        console.say("\nSetup stopped.")
+        console.say("\nStopped.")
         return 130
 
 
