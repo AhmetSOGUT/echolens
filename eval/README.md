@@ -132,6 +132,8 @@ The public demo's golden set (#20) is built over its archive:
    thresholds are set a little below the gate configuration's result.
 5. `echolens archive export demo.jsonl.gz` writes the pre-built archive the demo deployment
    imports (`echolens archive import`; see [ADR 0008](../docs/adr/0008-archive-bundles.md)).
+6. `bash scripts/deploy-demo.sh` deploys it with the demo (see
+   [ADR 0009](../docs/adr/0009-demo-on-free-hosting.md)).
 
 ## CI
 

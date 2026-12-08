@@ -6,6 +6,9 @@ echolens reindex           rebuild the search index from the stored transcripts
 echolens eval ...          evaluate retrieval and answers on a golden set (see --help)
 echolens archive export    write the archive (transcripts and index) to a bundle file
 echolens archive import    load a bundle into a new deployment's empty archive
+echolens space deploy      put the public demo's backend and its bundle on a Hugging Face Space
+echolens space allow-origin
+                           let the deployed frontend call the Space
 """
 
 import argparse
@@ -25,6 +28,7 @@ from echolens.ingestion import reindex
 from echolens.models import LocalModelDownloader
 from echolens.profiles import PROFILES
 from echolens.setup import download_models, run_setup
+from echolens.space import HuggingFaceSpaces, SpaceDeployError, allow_origin, deploy_space
 
 
 class TerminalConsole:
@@ -85,6 +89,24 @@ async def _archive(settings: Settings, console: TerminalConsole, command: str, p
     return 0
 
 
+def _space(settings: Settings, console: TerminalConsole, args: argparse.Namespace) -> int:
+    host = HuggingFaceSpaces()
+    try:
+        if args.space_command == "allow-origin":
+            allow_origin(host, args.space, args.origin)
+            console.say(f"{args.space} now answers pages from {args.origin}; it restarts.")
+        else:  # deploy
+            deploy_space(host, args.space, settings=settings, bundle=args.bundle)
+            console.say(
+                f"Deployed to https://huggingface.co/spaces/{args.space}; it builds now, "
+                "which takes about 15 minutes the first time."
+            )
+    except SpaceDeployError as exc:
+        console.say(f"Not done: {exc}")
+        return 1
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="echolens")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -112,6 +134,22 @@ def main(argv: list[str] | None = None) -> int:
         archive_commands.add_parser(name, help=summary).add_argument(
             "bundle", type=Path, help="the bundle file (.jsonl.gz)"
         )
+    space = commands.add_parser(
+        "space", help="deploy the public demo's backend to a Hugging Face Space"
+    )
+    space_commands = space.add_subparsers(dest="space_command", required=True)
+    deploy = space_commands.add_parser(
+        "deploy",
+        help="upload the backend and a bundle to the Space (created if missing), with the "
+        "configured provider keys as its secrets; the token comes from HF_TOKEN",
+    )
+    deploy.add_argument("space", help="the Space, as owner/name")
+    deploy.add_argument("--bundle", type=Path, required=True, help="the demo's bundle")
+    origin = space_commands.add_parser(
+        "allow-origin", help="let the deployed frontend's pages call the Space's API"
+    )
+    origin.add_argument("space", help="the Space, as owner/name")
+    origin.add_argument("origin", help="the frontend's address, e.g. https://x.vercel.app")
     args = parser.parse_args(argv)
 
     console = TerminalConsole()
@@ -138,6 +176,8 @@ def main(argv: list[str] | None = None) -> int:
             return asyncio.run(evaluation.run(args, settings))
         if args.command == "archive":
             return asyncio.run(_archive(settings, console, args.archive_command, args.bundle))
+        if args.command == "space":
+            return _space(settings, console, args)
         if args.command == "reindex":
             return asyncio.run(_reindex(settings, console))
         arrived = download_models(settings, console, LocalModelDownloader(settings))

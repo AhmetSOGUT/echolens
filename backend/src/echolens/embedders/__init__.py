@@ -21,8 +21,12 @@ def build_embedder(settings: Settings) -> Embedder:
     return FastEmbedEmbedder(model=settings.embedding_model, cache_dir=settings.model_cache_dir)
 
 
+def embedding_model_setting(settings: Settings) -> str:
+    """The name of the setting that holds the configured embedder's model."""
+    return "gemini_embedding_model" if settings.embedder == "gemini" else "embedding_model"
+
+
 def embedding_model_name(settings: Settings) -> str:
     """The configured embedding model: what an index's vectors are tied to."""
-    if settings.embedder == "gemini":
-        return settings.gemini_embedding_model
-    return settings.embedding_model
+    model: str = getattr(settings, embedding_model_setting(settings))
+    return model

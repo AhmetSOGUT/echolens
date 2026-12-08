@@ -15,7 +15,8 @@ import gzip
 import json
 import uuid
 from array import array
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
+from contextlib import closing
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -109,17 +110,10 @@ async def import_archive(
     holding a video that isn't Creative Commons is refused. All of it or nothing is
     imported. The number of Sources imported."""
     records = _read(path)
-    header = next(records, None)
-    if header is None or header.get("record") != "header" or header.get("format") != FORMAT:
-        raise ArchiveImportError(f"{path} isn't an EchoLens archive bundle.")
-    if header.get("version") != VERSION:
+    bundle_model = _header_model(path, next(records, None))
+    if bundle_model != embedding_model:
         raise ArchiveImportError(
-            f"{path} is a version {header.get('version')} bundle; this EchoLens reads "
-            f"version {VERSION}."
-        )
-    if header["embedding_model"] != embedding_model:
-        raise ArchiveImportError(
-            f"The bundle's vectors come from {header['embedding_model']}, but this EchoLens "
+            f"The bundle's vectors come from {bundle_model}, but this EchoLens "
             f"embeds with {embedding_model}: configure that model, or re-embed the archive "
             "after importing it elsewhere (`echolens reindex`)."
         )
@@ -218,11 +212,29 @@ async def _import_source(conn: Any, index: ChunkIndex, record: dict[str, Any]) -
     await index.replace_source(source_id, chunks, [_unpack(c["vector"]) for c in record["chunks"]])
 
 
+def bundle_embedding_model(path: Path) -> str:
+    """The embedding model a bundle's vectors come from, read from its header."""
+    with closing(_read(path)) as records:
+        return _header_model(path, next(records, None))
+
+
+def _header_model(path: Path, header: dict[str, Any] | None) -> str:
+    if header is None or header.get("record") != "header" or header.get("format") != FORMAT:
+        raise ArchiveImportError(f"{path} isn't an EchoLens archive bundle.")
+    if header.get("version") != VERSION:
+        raise ArchiveImportError(
+            f"{path} is a version {header.get('version')} bundle; this EchoLens reads "
+            f"version {VERSION}."
+        )
+    model: str = header["embedding_model"]
+    return model
+
+
 def _write(out: Any, record: dict[str, Any]) -> None:
     out.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
-def _read(path: Path) -> Iterator[dict[str, Any]]:
+def _read(path: Path) -> Generator[dict[str, Any]]:
     try:
         with gzip.open(path, "rt", encoding="utf-8") as lines:
             for line in lines:
