@@ -7,7 +7,7 @@ from typing import Protocol
 import asyncpg
 import httpx
 import pytest
-from opentelemetry.trace import TracerProvider
+from opentelemetry.trace import NoOpTracerProvider, TracerProvider
 from qdrant_client import AsyncQdrantClient
 
 from echolens import db
@@ -149,7 +149,8 @@ def make_client() -> ClientFactory:
             generators=generators or [generator or FakeGenerator()],
             youtube=youtube or FakeYouTubeResolver(),
             rewriters=rewriters or [rewriter or FakeQueryRewriter()],
-            tracer_provider=tracer_provider,
+            # Never the configured backend: tests stay offline whatever `.env` says.
+            tracer_provider=tracer_provider or NoOpTracerProvider(),
         )
         transport = httpx.ASGITransport(app=app)
         async with (

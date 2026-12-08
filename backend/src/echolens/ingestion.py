@@ -421,7 +421,10 @@ async def run_ingestion(
         extra={"event": "ingestion.started", "stage": stage, **fields},
     )
 
-    def moved_on(to: JobStatus) -> None:
+    def elapsed() -> float:
+        return round(time.monotonic() - began, 3)
+
+    def log_stage(to: JobStatus) -> None:
         log.info(
             "ingestion job %s: %s",
             job_id,
@@ -429,7 +432,7 @@ async def run_ingestion(
             extra={"event": "ingestion.stage", "stage": to, **fields},
         )
 
-    def failed(error: str, *, crashed: bool = False) -> None:
+    def log_failure(error: str, *, crashed: bool = False) -> None:
         log.log(
             logging.ERROR,
             "ingestion job %s failed while %s: %s",
@@ -441,7 +444,7 @@ async def run_ingestion(
                 "event": "ingestion.failed",
                 "stage": stage,
                 "error": error,
-                "duration_seconds": round(time.monotonic() - began, 3),
+                "duration_seconds": elapsed(),
                 **fields,
             },
         )
@@ -462,7 +465,7 @@ async def run_ingestion(
                 )
                 media_path = audio.path
                 stage = "transcribing"
-                moved_on(stage)
+                log_stage(stage)
                 await _name_speakers(pool, source_id, audio.metadata, speaker_extractors)
             else:
                 media_path = Path(row["media_path"])
@@ -504,7 +507,7 @@ async def run_ingestion(
 
         if stage != "indexing":
             stage = "indexing"
-            moved_on(stage)
+            log_stage(stage)
         chunks = chunk_transcript(segments)
         vectors = await embedder.embed_documents([c.text for c in chunks]) if chunks else []
         await index.replace_source(source_id, chunks, vectors)
@@ -522,7 +525,7 @@ async def run_ingestion(
                 "event": "ingestion.ready",
                 "segments": len(segments),
                 "chunks": len(chunks),
-                "duration_seconds": round(time.monotonic() - began, 3),
+                "duration_seconds": elapsed(),
                 **fields,
             },
         )
@@ -537,17 +540,17 @@ async def run_ingestion(
         await index.delete_source(source_id)
         await _remove_files(source_id, [media_path] if media_path else [], kept_audio_dir)
     except (VideoUnavailable, LicenseRejected, TranscriptionError, EmbeddingError) as exc:
-        failed(str(exc))
+        log_failure(str(exc))
         await fail_job(pool, job_id, str(exc))
     except asyncio.CancelledError:
         # arq cancels jobs on timeout or shutdown; record it before letting the cancel through.
         error = f"{_STAGE_NAMES[stage]} was interrupted."
-        failed(error)
+        log_failure(error)
         await asyncio.shield(fail_job(pool, job_id, error))
         raise
     except Exception:
         error = f"{_STAGE_NAMES[stage]} failed unexpectedly."
-        failed(error, crashed=True)
+        log_failure(error, crashed=True)
         await fail_job(pool, job_id, error)
 
 
@@ -614,6 +617,7 @@ async def _name_speakers(
     """Store the host and guest names the video's title and description mention, as named
     by the first extractor in the chain that is available. A failure leaves the Source
     without names; it never fails the ingestion."""
+    no_speakers = {"event": "ingestion.no_speakers", "source_id": str(source_id)}
     try:
         speakers, _ = await first_available(
             "speaker name", extractors, lambda e: e.extract(video.title, video.description)
@@ -623,14 +627,14 @@ async def _name_speakers(
             "no speaker names for Source %s: %s",
             source_id,
             exc,
-            extra={"event": "ingestion.no_speakers", "source_id": str(source_id)},
+            extra=no_speakers,
         )
         return
     except Exception:
         log.exception(
             "speaker name extraction crashed for Source %s",
             source_id,
-            extra={"event": "ingestion.no_speakers", "source_id": str(source_id)},
+            extra=no_speakers,
         )
         return
     await pool.execute(

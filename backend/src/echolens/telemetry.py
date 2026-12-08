@@ -39,7 +39,7 @@ def build_tracer_provider(settings: Settings) -> TracerProvider | None:
     from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 
     endpoint, headers = config
-    provider = TracerProvider(resource=Resource.create({"service.name": settings.service_name}))
+    provider = TracerProvider(resource=Resource.create({"service.name": TRACER_NAME}))
     provider.add_span_processor(
         BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint, headers=headers))
     )
@@ -54,7 +54,8 @@ def tracer(provider: trace.TracerProvider | None) -> Tracer:
 @contextmanager
 def stage(tracer: Tracer, name: str, parent: Span | None = None) -> Iterator[Span]:
     """A span for one stage, a child of `parent`. It is never made the current span, so it
-    is safe to hold across the yields of an async generator. An error ends it as failed."""
+    is safe to hold across the yields of an async generator. An error, cancellation included,
+    ends it as failed; a client that stopped reading (GeneratorExit) does not."""
     context = trace.set_span_in_context(parent) if parent is not None else None
     span = tracer.start_span(name, context=context)
     try:
@@ -69,5 +70,9 @@ def stage(tracer: Tracer, name: str, parent: Span | None = None) -> Iterator[Spa
 
 
 def record_served_by(span: Span, served_by: ServedBy) -> None:
+    """Name the provider and model that served a stage: as EchoLens's own attributes, and
+    as OpenTelemetry's GenAI ones, which Langfuse shows as the model."""
+    span.set_attribute("gen_ai.system", served_by.provider)
+    span.set_attribute("gen_ai.request.model", served_by.model)
     span.set_attribute("echolens.provider", served_by.provider)
     span.set_attribute("echolens.model", served_by.model)

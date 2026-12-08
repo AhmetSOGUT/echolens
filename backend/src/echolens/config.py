@@ -88,7 +88,6 @@ class Settings(BaseSettings):
     langfuse_public_key: str | None = None
     langfuse_secret_key: str | None = None
     langfuse_host: str = "https://cloud.langfuse.com"
-    service_name: str = "echolens"
     # How the worker logs: "json", one structured event per line, or "text".
     log_format: Literal["json", "text"] = "json"
 

@@ -1,14 +1,14 @@
 """Ask: retrieve the chunks relevant to a question and answer from them with Citations."""
 
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass
 
 import asyncpg
-from opentelemetry import trace
-from opentelemetry.trace import Tracer
+from opentelemetry.trace import Span, Tracer
 
-from echolens import ingestion
+from echolens import ingestion, telemetry
 from echolens.chunk_index import ChunkIndex, ScoredChunk
 from echolens.embedding import Embedder
 from echolens.generation import (
@@ -104,9 +104,11 @@ async def ask_streaming(
 
     Each question is traced with `tracer`: an `ask` span, with a child span per stage
     (rewrite, retrieve, generate) naming the provider that served it."""
-    tracer = tracer or trace.NoOpTracerProvider().get_tracer(__name__)
+    tracer = tracer or telemetry.tracer(None)
     with stage(tracer, "ask") as root:
-        async for event in _ask(
+        # Closed with the outer generator (a client that stopped reading), so the stage
+        # span it holds open ends before the `ask` span.
+        events = _ask(
             question,
             pool=pool,
             embedder=embedder,
@@ -119,10 +121,12 @@ async def ask_streaming(
             rewriters=rewriters,
             tracer=tracer,
             root=root,
-        ):
-            if isinstance(event, Answer):
-                root.set_attribute("echolens.found", event.found)
-            yield event
+        )
+        async with aclosing(events):
+            async for event in events:
+                if isinstance(event, Answer):
+                    root.set_attribute("echolens.found", event.found)
+                yield event
 
 
 async def _ask(
@@ -138,8 +142,8 @@ async def _ask(
     history: Sequence[ConversationTurn],
     rewriters: Sequence[QueryRewriter],
     tracer: Tracer,
-    root: trace.Span,
-) -> AsyncIterator[AnswerDelta | Answer]:
+    root: Span,
+) -> AsyncGenerator[AnswerDelta | Answer]:
     if source_ids is not None and not source_ids:
         yield _not_found(None)  # nothing to search: no need to rewrite a follow-up
         return
