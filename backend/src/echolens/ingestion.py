@@ -4,6 +4,7 @@ import asyncio
 import functools
 import logging
 import shutil
+import time
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -401,12 +402,50 @@ async def run_ingestion(
         job_id,
     )
     if row is None:
-        log.warning("ingestion job %s is missing or not queued; skipping", job_id)
+        log.warning(
+            "ingestion job %s is missing or not queued; skipping",
+            job_id,
+            extra={"event": "ingestion.skipped", "job_id": str(job_id)},
+        )
         return
     source_id: uuid.UUID = row["source_id"]
 
     stage: JobStatus = row["status"]
     media_path: Path | None = None
+    began = time.monotonic()
+    fields = {"job_id": str(job_id), "source_id": str(source_id)}
+    log.info(
+        "ingestion job %s started: %s",
+        job_id,
+        stage,
+        extra={"event": "ingestion.started", "stage": stage, **fields},
+    )
+
+    def moved_on(to: JobStatus) -> None:
+        log.info(
+            "ingestion job %s: %s",
+            job_id,
+            to,
+            extra={"event": "ingestion.stage", "stage": to, **fields},
+        )
+
+    def failed(error: str, *, crashed: bool = False) -> None:
+        log.log(
+            logging.ERROR,
+            "ingestion job %s failed while %s: %s",
+            job_id,
+            stage,
+            error,
+            exc_info=crashed,
+            extra={
+                "event": "ingestion.failed",
+                "stage": stage,
+                "error": error,
+                "duration_seconds": round(time.monotonic() - began, 3),
+                **fields,
+            },
+        )
+
     try:
         if stage == "indexing":
             segments = await get_segments(pool, source_id)
@@ -423,6 +462,7 @@ async def run_ingestion(
                 )
                 media_path = audio.path
                 stage = "transcribing"
+                moved_on(stage)
                 await _name_speakers(pool, source_id, audio.metadata, speaker_extractors)
             else:
                 media_path = Path(row["media_path"])
@@ -462,7 +502,9 @@ async def run_ingestion(
             await anyio.Path(media_path).unlink(missing_ok=True)  # gone if it was kept
             segments = transcript.segments
 
-        stage = "indexing"
+        if stage != "indexing":
+            stage = "indexing"
+            moved_on(stage)
         chunks = chunk_transcript(segments)
         vectors = await embedder.embed_documents([c.text for c in chunks]) if chunks else []
         await index.replace_source(source_id, chunks, vectors)
@@ -473,20 +515,40 @@ async def run_ingestion(
         )
         if finished == "UPDATE 0":
             raise _SourceDeleted
+        log.info(
+            "ingestion job %s is ready",
+            job_id,
+            extra={
+                "event": "ingestion.ready",
+                "segments": len(segments),
+                "chunks": len(chunks),
+                "duration_seconds": round(time.monotonic() - began, 3),
+                **fields,
+            },
+        )
     except _SourceDeleted:
         # `delete_source` may have run before this job stored or indexed anything.
-        log.info("Source %s was deleted while %s; discarding what its job made", source_id, stage)
+        log.info(
+            "Source %s was deleted while %s; discarding what its job made",
+            source_id,
+            stage,
+            extra={"event": "ingestion.discarded", "stage": stage, **fields},
+        )
         await index.delete_source(source_id)
         await _remove_files(source_id, [media_path] if media_path else [], kept_audio_dir)
     except (VideoUnavailable, LicenseRejected, TranscriptionError, EmbeddingError) as exc:
+        failed(str(exc))
         await fail_job(pool, job_id, str(exc))
     except asyncio.CancelledError:
         # arq cancels jobs on timeout or shutdown; record it before letting the cancel through.
-        await asyncio.shield(fail_job(pool, job_id, f"{_STAGE_NAMES[stage]} was interrupted."))
+        error = f"{_STAGE_NAMES[stage]} was interrupted."
+        failed(error)
+        await asyncio.shield(fail_job(pool, job_id, error))
         raise
     except Exception:
-        log.exception("ingestion crashed for job %s while %s", job_id, stage)
-        await fail_job(pool, job_id, f"{_STAGE_NAMES[stage]} failed unexpectedly.")
+        error = f"{_STAGE_NAMES[stage]} failed unexpectedly."
+        failed(error, crashed=True)
+        await fail_job(pool, job_id, error)
 
 
 async def _keep_audio(media_path: Path, source_id: uuid.UUID, kept_audio_dir: Path) -> None:
@@ -557,10 +619,19 @@ async def _name_speakers(
             "speaker name", extractors, lambda e: e.extract(video.title, video.description)
         )
     except (SpeakerExtractionError, ProvidersExhausted) as exc:  # expected: no API key...
-        log.warning("no speaker names for Source %s: %s", source_id, exc)
+        log.warning(
+            "no speaker names for Source %s: %s",
+            source_id,
+            exc,
+            extra={"event": "ingestion.no_speakers", "source_id": str(source_id)},
+        )
         return
     except Exception:
-        log.exception("speaker name extraction crashed for Source %s", source_id)
+        log.exception(
+            "speaker name extraction crashed for Source %s",
+            source_id,
+            extra={"event": "ingestion.no_speakers", "source_id": str(source_id)},
+        )
         return
     await pool.execute(
         "UPDATE sources SET hosts = $2, guests = $3 WHERE id = $1",

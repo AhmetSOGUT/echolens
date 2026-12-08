@@ -80,6 +80,18 @@ class Settings(BaseSettings):
     # How many of the conversation's last turns a follow-up is rewritten with.
     ask_history_turns: int = 3
 
+    # Tracing (OpenTelemetry), off unless configured. Either an OTLP/HTTP traces endpoint
+    # (e.g. http://localhost:4318/v1/traces) with optional headers, `key=value,key=value`;
+    # or Langfuse Cloud's free tier: its public and secret keys (and host, if not the EU one).
+    tracing_endpoint: str | None = None
+    tracing_headers: Annotated[dict[str, str], NoDecode] = {}
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: str | None = None
+    langfuse_host: str = "https://cloud.langfuse.com"
+    service_name: str = "echolens"
+    # How the worker logs: "json", one structured event per line, or "text".
+    log_format: Literal["json", "text"] = "json"
+
     # Replaced settings, read only to say what replaced them.
     transcriber: str | None = None
     generator: str | None = None
@@ -103,6 +115,15 @@ class Settings(BaseSettings):
         """`groq, gemini` in the environment: a list of provider names."""
         if isinstance(value, str):
             return [name.strip() for name in value.split(",") if name.strip()]
+        return value
+
+    @field_validator("tracing_headers", mode="before")
+    @classmethod
+    def _key_value_pairs(cls, value: object) -> object:
+        """`Authorization=Bearer x, X-Tenant=a` in the environment: a dict of headers."""
+        if isinstance(value, str):
+            pairs = (pair.partition("=") for pair in value.split(",") if pair.strip())
+            return {key.strip(): val.strip() for key, _, val in pairs}
         return value
 
     @classmethod

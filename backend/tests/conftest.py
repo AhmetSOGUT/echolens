@@ -7,6 +7,7 @@ from typing import Protocol
 import asyncpg
 import httpx
 import pytest
+from opentelemetry.trace import TracerProvider
 from qdrant_client import AsyncQdrantClient
 
 from echolens import db
@@ -40,6 +41,7 @@ class ClientFactory(Protocol):
         youtube: YouTubeResolver | None = None,
         rewriter: QueryRewriter | None = None,
         rewriters: Sequence[QueryRewriter] | None = None,
+        tracer_provider: TracerProvider | None = None,
     ) -> AbstractAsyncContextManager[httpx.AsyncClient]: ...
 
 
@@ -139,6 +141,7 @@ def make_client() -> ClientFactory:
         youtube: YouTubeResolver | None = None,
         rewriter: QueryRewriter | None = None,
         rewriters: Sequence[QueryRewriter] | None = None,
+        tracer_provider: TracerProvider | None = None,
     ) -> AsyncIterator[httpx.AsyncClient]:
         app = create_app(
             settings,
@@ -146,6 +149,7 @@ def make_client() -> ClientFactory:
             generators=generators or [generator or FakeGenerator()],
             youtube=youtube or FakeYouTubeResolver(),
             rewriters=rewriters or [rewriter or FakeQueryRewriter()],
+            tracer_provider=tracer_provider,
         )
         transport = httpx.ASGITransport(app=app)
         async with (
