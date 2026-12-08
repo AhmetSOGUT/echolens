@@ -314,12 +314,15 @@ async def reindex(pool: asyncpg.Pool, index: ChunkIndex, embedder: Embedder) -> 
     """Rebuild the index from the stored transcripts, with `embedder`: after switching
     embedding models, or to add what an index built by an older EchoLens lacks (hybrid
     search's sparse vectors). Nothing is transcribed again. Searches find less until it
-    finishes; run it again if it fails. The number of Sources indexed."""
+    finishes; run it again if it fails. Only ready Sources are indexed: a failed one stays
+    unsearchable until it is retried. The number of Sources indexed."""
     source_ids = [
         row["source_id"]
         for row in await pool.fetch(
-            "SELECT DISTINCT source_id FROM transcript_segments ORDER BY source_id"
+            "SELECT DISTINCT ON (source_id) source_id, status FROM ingestion_jobs "
+            "ORDER BY source_id, created_at DESC"
         )
+        if row["status"] == "ready"
     ]
     await index.drop()
     for source_id in source_ids:

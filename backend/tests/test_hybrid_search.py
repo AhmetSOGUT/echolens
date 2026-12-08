@@ -11,6 +11,7 @@ from qdrant_client import AsyncQdrantClient, models
 from echolens import db
 from echolens.chunk_index import ChunkIndex
 from echolens.config import Settings
+from echolens.embedding import EmbeddingError
 from echolens.ingestion import reindex
 from echolens.reranking import RerankingError
 from echolens.transcription import Transcript, TranscriptSegment
@@ -205,3 +206,26 @@ async def test_the_reranker_sees_exact_term_hits_even_when_meaning_fills_its_can
     [(_, candidates)] = reranker.calls
     assert len(candidates) == 2
     assert any(RELEASE in c for c in candidates)
+
+
+async def test_reindexing_leaves_out_sources_whose_ingestion_failed(
+    settings: Settings, client: httpx.AsyncClient, run_worker: WorkerRunner
+) -> None:
+    await client.post("/sources", files={"file": ("release.mp3", b"ID3", "audio/mpeg")})
+    # Transcribed, then failed while indexing: its Transcript Segments are stored.
+    await run_worker(
+        FakeTranscriber(transcript=RELEASE_TALK),
+        embedder=FakeEmbedder(error=EmbeddingError("The embedding model could not be loaded.")),
+    )
+    pool = await db.create_pool(settings.database_url)
+    index = ChunkIndex(url=settings.qdrant_url, collection=settings.qdrant_collection)
+    try:
+        reindexed = await reindex(pool, index, FakeEmbedder())
+    finally:
+        await index.close()
+        await pool.close()
+
+    body = (await client.post("/ask", json={"question": QUESTION})).json()
+
+    assert reindexed == 0
+    assert body["found"] is False  # still failed, so not searchable until retried

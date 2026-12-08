@@ -104,7 +104,13 @@ async def _evaluate(args: argparse.Namespace, settings: Settings) -> int:
         raise GoldenSetError("--top-k must be at least 1.")
     min_score = settings.ask_min_score if args.min_score is None else args.min_score
     chosen = {"retrieval": args.retrieval, "reranker": args.reranker}
-    settings = settings.model_copy(update={k: v for k, v in chosen.items() if v is not None})
+    settings = settings.model_copy(
+        update={
+            "ask_top_k": top_k,
+            "ask_min_score": min_score,
+            **{k: v for k, v in chosen.items() if v is not None},
+        }
+    )
     reranked = ", reranked" if settings.reranker != "none" else ""
     label = args.label or (
         f"{_embedding_model(settings)}, {settings.retrieval}{reranked}, top {top_k}"
@@ -112,15 +118,8 @@ async def _evaluate(args: argparse.Namespace, settings: Settings) -> int:
     embedder = build_embedder(settings)
     # Its own collection per embedding model: evaluating never touches the archive's index.
     index = ChunkIndex(url=settings.qdrant_url, collection=_eval_collection(settings))
-    retriever = Retriever(
-        embedder=embedder,
-        index=index,
-        top_k=top_k,
-        min_score=min_score,
-        mode=settings.retrieval,
-        sparse_weight=settings.sparse_weight,
-        reranker=build_reranker(settings),
-        candidates=settings.rerank_candidates,
+    retriever = Retriever.configured(
+        settings, embedder=embedder, index=index, reranker=build_reranker(settings)
     )
     try:
         await index.drop()  # indexed afresh, as this EchoLens indexes
