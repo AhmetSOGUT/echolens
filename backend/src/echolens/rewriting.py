@@ -9,7 +9,8 @@ from typing import Protocol
 
 @dataclass(frozen=True)
 class ConversationTurn:
-    """An earlier question in the conversation and the answer it got."""
+    """An earlier question in the conversation and the answer it got: enough of it to tell
+    what a follow-up refers to, which may be only its beginning."""
 
     question: str
     answer: str

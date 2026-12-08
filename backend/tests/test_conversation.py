@@ -125,3 +125,33 @@ async def test_the_streamed_answer_carries_the_rewritten_query(
     ]
     assert answer["rewritten_query"] == "Who said that? (Do tomatoes need sun?)"
     assert answer["citations"][0]["source_title"] == "gardening.mp3"
+
+
+async def test_a_follow_up_in_an_empty_collection_is_not_found_without_rewriting(
+    settings: Settings, make_client: ClientFactory
+) -> None:
+    rewriter = FakeQueryRewriter()
+    async with make_client(settings, rewriter=rewriter) as client:
+        empty = (await client.post("/collections", json={"name": "Empty"})).json()
+
+        body = (
+            await client.post(
+                "/ask",
+                json={"question": FOLLOW_UP, "history": [FIRST_TURN], "collection_id": empty["id"]},
+            )
+        ).json()
+
+    assert body["found"] is False
+    assert rewriter.calls == []
+
+
+async def test_a_follow_up_to_a_long_answer_is_still_answered(
+    client: httpx.AsyncClient, run_worker: WorkerRunner
+) -> None:
+    await _ingest_both_talks(client, run_worker)
+    long_turn = {"question": FIRST_TURN["question"], "answer": "Tomatoes need sun. " * 5000}
+
+    response = await client.post("/ask", json={"question": FOLLOW_UP, "history": [long_turn]})
+
+    assert response.status_code == 200
+    assert response.json()["citations"][0]["source_title"] == "gardening.mp3"

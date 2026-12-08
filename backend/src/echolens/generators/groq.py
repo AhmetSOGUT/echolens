@@ -195,13 +195,21 @@ to in the conversation: names, topics, claims.
 
 Reply with a JSON object only: {"query": "<standalone question>"}"""
 
-# Enough of each earlier answer to resolve references to it, without a huge prompt.
-_MAX_ANSWER_CHARS = 2000
-
 
 def _rewrite_prompt(question: str, history: Sequence[ConversationTurn]) -> str:
-    turns = [f"User: {t.question}\nAssistant: {t.answer[:_MAX_ANSWER_CHARS]}" for t in history]
+    turns = [f"User: {t.question}\nAssistant: {t.answer}" for t in history]
     return "Conversation:\n\n" + "\n\n".join(turns) + f"\n\nFollow-up: {question}"
+
+
+def _read_query(content: str) -> str | None:
+    """The standalone question in the model's JSON reply; None when it gave none."""
+    try:
+        query = json.loads(content)["query"]
+    except (ValueError, LookupError, TypeError):
+        return None
+    if not isinstance(query, str):
+        return None
+    return query.strip() or None
 
 
 class GroqQueryRewriter:
@@ -229,13 +237,10 @@ class GroqQueryRewriter:
             timeout_seconds=self._timeout,
             transport=self._transport,
         )
-        try:
-            query = json.loads(content)["query"]
-        except (ValueError, LookupError, TypeError) as exc:
-            raise GenerationError("Groq returned an unreadable rewritten question.") from exc
-        if not isinstance(query, str) or not query.strip():
+        query = _read_query(content)
+        if query is None:
             raise GenerationError("Groq returned an unreadable rewritten question.")
-        return query.strip()
+        return query
 
 
 SPEAKERS_PROMPT = """\

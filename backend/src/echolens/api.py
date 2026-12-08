@@ -11,7 +11,7 @@ import asyncpg
 from fastapi import FastAPI, Form, HTTPException, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from echolens import asking, db, ingestion, source_collections
 from echolens.chunk_index import ChunkIndex
@@ -168,11 +168,21 @@ class YouTubeIn(BaseModel):
     collection_id: uuid.UUID | None = None  # the Collection to add it into
 
 
+# Enough of an earlier answer to tell what a follow-up refers to, without a huge prompt.
+_MAX_TURN_ANSWER_CHARS = 2000
+
+
 class TurnIn(BaseModel):
-    """An earlier question in the conversation and the answer it got."""
+    """An earlier question in the conversation and the answer it got. A long answer is
+    accepted, and only its beginning is used."""
 
     question: str = Field(max_length=2000)
-    answer: str = Field(max_length=20000)
+    answer: str
+
+    @field_validator("answer")
+    @classmethod
+    def _beginning(cls, answer: str) -> str:
+        return answer[:_MAX_TURN_ANSWER_CHARS]
 
 
 class AskIn(BaseModel):

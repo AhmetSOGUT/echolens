@@ -3,8 +3,7 @@ import { expect, test } from "@playwright/test";
 test("a follow-up is answered from the conversation, which survives a reload until a new one starts", async ({
   page,
 }) => {
-  // The search talk, which the fake YouTube titles "Conversation recording" (without "talk":
-  // the playlist test counts the talks).
+  // A talk about bees, which the fake YouTube titles "Conversation recording".
   await page.goto("/");
   await page.getByLabel("Add a YouTube video").fill("https://www.youtube.com/watch?v=e2eConvo001");
   await page.getByRole("button", { name: "Add video" }).click();
@@ -14,7 +13,7 @@ test("a follow-up is answered from the conversation, which survives a reload unt
   await page.getByRole("link", { name: "Ask the archive" }).click();
   const question = page.getByLabel("Question");
   const ask = page.getByRole("button", { name: "Ask", exact: true });
-  await question.fill("Where does Qdrant keep embeddings?");
+  await question.fill("Why do bees dance?");
   await ask.click();
   const turns = page.getByTestId("turn");
   await expect(turns).toHaveCount(1);
@@ -27,14 +26,14 @@ test("a follow-up is answered from the conversation, which survives a reload unt
   await ask.click();
   await expect(turns).toHaveCount(2);
   await expect(turns.nth(1)).toContainText(
-    "Searched for: Who said that? (Where does Qdrant keep embeddings?)",
+    "Searched for: Who said that? (Why do bees dance?)",
   );
-  await expect(turns.nth(1).locator("#citation-2-1")).toContainText("Qdrant keeps those embeddings");
+  await expect(turns.nth(1).locator("#citation-2-1")).toContainText("Bees dance to point the hive at flowers.");
 
   // The conversation is kept across a reload.
   await page.reload();
   await expect(turns).toHaveCount(2);
-  await expect(turns.nth(0)).toContainText("Where does Qdrant keep embeddings?");
+  await expect(turns.nth(0)).toContainText("Why do bees dance?");
 
   // A new conversation starts empty, and stays empty after a reload.
   await page.getByRole("button", { name: "New conversation" }).click();

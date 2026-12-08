@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useEffect, useState, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useState } from "react";
 
 import { CollectionSelect, useCollectionChoice } from "@/components/collections";
 import { YouTubePlayer, type PlayerPosition } from "@/components/youtube-player";
+import { getConversation, historyOf, setConversation, useConversation } from "@/lib/conversation";
 import {
   api,
   formatTimestamp,
@@ -58,71 +59,6 @@ function AnswerText({
   );
 }
 
-/** Questions and answers so far, oldest first. */
-type Turn = { question: string; answer: Answer };
-
-/** Where the conversation is kept in the browser, so it survives a reload. */
-const CONVERSATION_KEY = "echolens.conversation";
-
-/** How many of the last turns go with a follow-up; the backend uses at most a few. */
-const HISTORY_TURNS = 6;
-
-const NO_TURNS: Turn[] = [];
-
-function parseConversation(raw: string | null): Turn[] {
-  try {
-    const stored: unknown = JSON.parse(raw ?? "[]");
-    return Array.isArray(stored) ? (stored as Turn[]) : NO_TURNS;
-  } catch {
-    return NO_TURNS;
-  }
-}
-
-/** The conversation as last read from localStorage, parsed once per change. */
-let stored: { raw: string | null; turns: Turn[] } = { raw: null, turns: NO_TURNS };
-/** The conversation, when localStorage refused it (full or unavailable): it still works until
- * the page reloads. */
-let unsaved: Turn[] | null = null;
-const listeners = new Set<() => void>();
-
-function getConversation(): Turn[] {
-  if (unsaved) return unsaved;
-  let raw: string | null = null;
-  try {
-    raw = localStorage.getItem(CONVERSATION_KEY);
-  } catch {
-    // Unavailable: no conversation was kept.
-  }
-  if (raw !== stored.raw) stored = { raw, turns: parseConversation(raw) };
-  return stored.turns;
-}
-
-function setConversation(turns: Turn[]) {
-  try {
-    if (turns.length) localStorage.setItem(CONVERSATION_KEY, JSON.stringify(turns));
-    else localStorage.removeItem(CONVERSATION_KEY);
-    unsaved = null;
-  } catch {
-    unsaved = turns;
-  }
-  listeners.forEach((listener) => listener());
-}
-
-function subscribeToConversation(listener: () => void) {
-  listeners.add(listener);
-  window.addEventListener("storage", listener); // changed in another tab
-  return () => {
-    listeners.delete(listener);
-    window.removeEventListener("storage", listener);
-  };
-}
-
-/** The conversation, kept in localStorage so it survives a reload. Empty on the server, which
- * can't see localStorage. */
-function useConversation(): Turn[] {
-  return useSyncExternalStore(subscribeToConversation, getConversation, () => NO_TURNS);
-}
-
 export function AskView() {
   const [question, setQuestion] = useState("");
   const turns = useConversation();
@@ -157,9 +93,7 @@ export function AskView() {
     event.preventDefault();
     const asked = question.trim();
     if (!asked) return;
-    const history = turns
-      .slice(-HISTORY_TURNS)
-      .map((t) => ({ question: t.question, answer: t.answer.answer }));
+    const history = historyOf(turns);
     setPending(asked);
     setQuestion("");
     setError(null);

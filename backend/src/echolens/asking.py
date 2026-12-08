@@ -67,7 +67,7 @@ async def ask_streaming(
     min_score: float,
     source_ids: set[uuid.UUID] | None = None,
     history: Sequence[ConversationTurn] = (),
-    rewriter: QueryRewriter | None = None,
+    rewriter: QueryRewriter,
 ) -> AsyncIterator[AnswerDelta | Answer]:
     """Answer from the archive only: from the given Sources, or from all of them when
     `source_ids` is None. A follow-up, a question asked after the conversation's earlier
@@ -76,15 +76,13 @@ async def ask_streaming(
     generated, then the Answer with its Citations, always last. When nothing relevant is
     retrieved, or the generator finds the evidence insufficient, the Answer is NOT_FOUND;
     its text replaces any pieces streamed before."""
+    if source_ids is not None and not source_ids:
+        yield _not_found(None)  # nothing to search: no need to rewrite a follow-up
+        return
     rewritten_query = None
     if history:
-        if rewriter is None:
-            raise ValueError("A follow-up needs a QueryRewriter.")
         rewritten_query = await rewriter.rewrite(question, history)
         question = rewritten_query
-    if source_ids is not None and not source_ids:
-        yield _not_found(rewritten_query)
-        return
     hits = await index.search(
         await embedder.embed_query(question), limit=top_k, source_ids=source_ids
     )
