@@ -61,9 +61,10 @@ class AnswerReader:
     returns; `finish` gives the answer.
 
     What `feed` returns is safe to show at once: it never starts the reply when that might
-    still be NO_ANSWER, and it drops [n] markers that point at no passage, holding back a
-    marker until it is complete. An answer that cites no passage counts as not found: an
-    uncited claim isn't grounded."""
+    still be NO_ANSWER (in any case, with closing punctuation), and it drops [n] markers that
+    point at no passage, holding back a marker until it is complete. An answer that cites no
+    passage counts as not found: an uncited claim isn't grounded. Whether it cites one is
+    known only at the end, so such an answer may be shown before `finish` withdraws it."""
 
     def __init__(self, passages: list[CitableChunk]) -> None:
         self._valid = {p.number for p in passages}
@@ -74,7 +75,7 @@ class AnswerReader:
         self._pending += piece
         if not self._shown:
             self._pending = self._pending.lstrip()
-            if NO_ANSWER.startswith(self._pending.rstrip()):
+            if NO_ANSWER.startswith(_as_no_answer(self._pending)):
                 return ""  # may still be NO_ANSWER: show nothing yet
         partial = _PARTIAL_MARKER.search(self._pending)
         cut = partial.start() if partial else len(self._pending)
@@ -82,7 +83,7 @@ class AnswerReader:
         return self._show(ready)
 
     def finish(self) -> GeneratedAnswer:
-        if not self._shown and self._pending.strip() == NO_ANSWER:
+        if not self._shown and _as_no_answer(self._pending) == NO_ANSWER:
             return GeneratedAnswer(found=False, text="", cited=[])
         self._show(self._pending)
         self._pending = ""
@@ -97,3 +98,8 @@ class AnswerReader:
         if text:
             self._shown.append(text)
         return text
+
+
+def _as_no_answer(reply: str) -> str:
+    """The reply as NO_ANSWER would read: models vary its case and may end it with a full stop."""
+    return reply.strip().rstrip(".!").upper()

@@ -66,12 +66,7 @@ async def _chat_json(
             response = await client.post(
                 API_URL,
                 headers=_headers(api_key),
-                json={
-                    "model": model,
-                    "temperature": 0.2,
-                    "response_format": {"type": "json_object"},
-                    "messages": _messages(system, user),
-                },
+                json=_request(model, system, user, response_format={"type": "json_object"}),
             )
     except httpx.HTTPError as exc:
         raise _unreachable(exc) from exc
@@ -94,12 +89,7 @@ async def _chat_stream(
     """Ask a Groq-hosted model for plain text; yields its content as Groq streams it (as
     Server-Sent Events). A reasoning model's reasoning is not content and is left out."""
     headers = _headers(api_key)
-    request = {
-        "model": model,
-        "temperature": 0.2,
-        "stream": True,
-        "messages": _messages(system, user),
-    }
+    request = _request(model, system, user, stream=True)
     try:
         async with (
             httpx.AsyncClient(timeout=timeout_seconds, transport=transport) as client,
@@ -126,7 +116,10 @@ def _delta_content(data: str) -> str:
         chunk = json.loads(data)
         if "error" in chunk:
             raise GenerationError("Groq stopped with an error while answering.")
-        content = chunk["choices"][0]["delta"].get("content")
+        [choice] = chunk["choices"]
+        if choice.get("finish_reason") == "length":
+            raise GenerationError("Groq's answer was cut off at its length limit.")
+        content = choice["delta"].get("content")
     except (ValueError, LookupError, TypeError, AttributeError) as exc:
         raise GenerationError("Groq returned an unexpected response.") from exc
     return content if isinstance(content, str) else ""
@@ -138,8 +131,14 @@ def _headers(api_key: str | None) -> dict[str, str]:
     return {"Authorization": f"Bearer {api_key}"}
 
 
-def _messages(system: str, user: str) -> list[dict[str, str]]:
-    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+def _request(model: str, system: str, user: str, **options: object) -> dict[str, object]:
+    """A chat request for one system and one user message, with the given extra options."""
+    return {
+        "model": model,
+        "temperature": 0.2,
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        **options,
+    }
 
 
 def _unreachable(exc: httpx.HTTPError) -> GenerationError:

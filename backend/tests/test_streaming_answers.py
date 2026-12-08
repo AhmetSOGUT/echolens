@@ -124,3 +124,28 @@ async def test_a_no_answer_reply_split_into_pieces_is_never_shown(
 
     [(name, answer)] = events
     assert name == "answer" and answer["found"] is False
+
+
+async def test_a_no_answer_reply_with_punctuation_or_in_lower_case_is_never_shown(
+    settings: Settings, make_client: ClientFactory, run_worker: WorkerRunner
+) -> None:
+    for reply in (["NO_ANSWER", "."], ["no_answer\n"]):
+        async with make_client(settings, generator=FakeGenerator(reply=reply)) as client:
+            await _ingest_talk(client, run_worker)
+
+            events = await _events(client, QUESTION)
+
+        [(name, answer)] = events
+        assert name == "answer" and answer["found"] is False
+
+
+async def test_an_unexpected_failure_while_answering_ends_the_stream_with_an_error_event(
+    settings: Settings, make_client: ClientFactory, run_worker: WorkerRunner
+) -> None:
+    failing = FakeGenerator(error=RuntimeError("connection lost"), error_after=2)
+    async with make_client(settings, generator=failing) as client:
+        await _ingest_talk(client, run_worker)
+
+        events = await _events(client, QUESTION)
+
+    assert events[-1] == ("error", {"detail": "Something went wrong while answering."})

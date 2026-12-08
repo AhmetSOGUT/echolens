@@ -1,4 +1,5 @@
 import json
+import logging
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -35,6 +36,8 @@ from echolens.youtube import (
     parse_playlist_id,
     parse_video_id,
 )
+
+_log = logging.getLogger(__name__)
 
 _REJECTION_STATUS: dict[type[SourceRejected], int] = {
     NotMedia: status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
@@ -197,7 +200,7 @@ class AnswerOut(BaseModel):
         )
 
 
-_ASK_STREAM = """\
+_ASK_STREAM_DESCRIPTION = """\
 With `Accept: text/event-stream`, Server-Sent Events: `delta` events, each `{"text": "..."}`, \
 the next piece of the answer as it is written; then one `answer` event, the AnswerOut, whose \
 `answer` is the final text (it replaces the pieces: when the answer turns out not to be \
@@ -212,7 +215,7 @@ def _sse(event: str, data: object) -> str:
 async def _server_sent_events(
     events: AsyncIterator[asking.AnswerDelta | asking.Answer],
 ) -> AsyncIterator[str]:
-    """The Ask stream as Server-Sent Events (see `_ASK_STREAM`)."""
+    """The Ask stream as Server-Sent Events (see `_ASK_STREAM_DESCRIPTION`)."""
     try:
         async for event in events:
             if isinstance(event, asking.AnswerDelta):
@@ -221,6 +224,10 @@ async def _server_sent_events(
                 yield _sse("answer", AnswerOut.of(event).model_dump(mode="json"))
     except (EmbeddingError, GenerationError) as exc:
         yield _sse("error", {"detail": str(exc)})
+    except Exception:
+        # The response has already started (HTTP 200), so the stream must say it failed.
+        _log.exception("Answering failed")
+        yield _sse("error", {"detail": "Something went wrong while answering."})
 
 
 def _pool(request: Request) -> asyncpg.Pool:
@@ -443,7 +450,9 @@ def create_app(
     @app.post(
         "/ask",
         response_model=AnswerOut,
-        responses={200: {"content": {"text/event-stream": {}}, "description": _ASK_STREAM}},
+        responses={
+            200: {"content": {"text/event-stream": {}}, "description": _ASK_STREAM_DESCRIPTION}
+        },
     )
     async def ask(request: Request, body: AskIn) -> Response:
         """Answer a question from the archive, or from one Collection, with a Citation for

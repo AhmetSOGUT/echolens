@@ -189,11 +189,15 @@ export const api = {
     for await (const { event, data } of serverSentEvents(response)) {
       if (event === "delta") onText((text += (data as { text: string }).text));
       else if (event === "answer") return data as Answer;
-      else if (event === "error") throw new ApiError(response.status, (data as { detail: string }).detail);
+      else if (event === "error") throw new ApiError(STREAM_FAILED, (data as { detail: string }).detail);
     }
-    throw new ApiError(response.status, "The answer stopped before it was complete.");
+    throw new ApiError(STREAM_FAILED, "The answer stopped before it was complete.");
   },
 };
+
+/** A stream that fails after it began has already answered 200; report it as the JSON Ask
+ * endpoint would: 503, the answer is unavailable. */
+const STREAM_FAILED = 503;
 
 /** The Server-Sent Events of a streamed response, each `data` parsed as JSON. */
 async function* serverSentEvents(

@@ -27,9 +27,12 @@ PASSAGES = [
 class FakeGroq:
     """Replies to every chat request with the given content, and keeps the requests."""
 
-    def __init__(self, content: object, *, status_code: int = 200) -> None:
+    def __init__(
+        self, content: object, *, status_code: int = 200, finish_reason: str = "stop"
+    ) -> None:
         self.content = content
         self.status_code = status_code
+        self.finish_reason = finish_reason  # why a streamed reply ended
         self.prompts: list[str] = []  # each request's user message
 
     def handle(self, request: httpx.Request) -> httpx.Response:
@@ -51,7 +54,7 @@ class FakeGroq:
         ]
         chunks.append({"choices": [{"delta": {"reasoning": "Let me look at passage 1."}}]})
         chunks += [{"choices": [{"delta": {"content": p}}]} for p in pieces]
-        chunks.append({"choices": [{"delta": {}, "finish_reason": "stop"}]})
+        chunks.append({"choices": [{"delta": {}, "finish_reason": self.finish_reason}]})
         events = [f"data: {json.dumps(c)}\n\n" for c in chunks] + ["data: [DONE]\n\n"]
         return httpx.Response(
             self.status_code,
@@ -133,3 +136,10 @@ async def test_the_answer_prompt_lists_who_appears_in_each_passages_recording() 
 
     [prompt] = groq.prompts
     assert "Cindy Cohn" in prompt and "Ada Lovelace" in prompt
+
+
+async def test_an_answer_cut_off_at_the_length_limit_is_a_generation_error() -> None:
+    groq = FakeGroq(["Machines will ", "compose [1] and"], finish_reason="length")
+
+    with pytest.raises(GenerationError, match="cut off"):
+        [p async for p in _generator(groq).stream("What will machines do?", PASSAGES)]

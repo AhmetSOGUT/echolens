@@ -16,8 +16,10 @@ import {
 
 const TIMESTAMP_CLASS = "font-mono text-sky-700 hover:underline dark:text-sky-400";
 
+const MARKER_CLASS = "mx-0.5 align-super text-xs font-medium text-sky-700 dark:text-sky-400";
+
 /** Render the answer's [n] markers as links to their Citations. While `streaming`, more text
- * is on its way. */
+ * is on its way and the Citations aren't there yet, so the markers aren't links. */
 function AnswerText({ text, streaming = false }: { text: string; streaming?: boolean }) {
   const parts = text.split(/(\[\d+\])/);
   return (
@@ -25,12 +27,15 @@ function AnswerText({ text, streaming = false }: { text: string; streaming?: boo
       {parts.map((part, i) => {
         const marker = /^\[(\d+)\]$/.exec(part);
         if (!marker) return <Fragment key={i}>{part}</Fragment>;
+        if (streaming) {
+          return (
+            <span key={i} className={MARKER_CLASS}>
+              [{marker[1]}]
+            </span>
+          );
+        }
         return (
-          <a
-            key={i}
-            href={`#citation-${marker[1]}`}
-            className="mx-0.5 align-super text-xs font-medium text-sky-700 hover:underline dark:text-sky-400"
-          >
+          <a key={i} href={`#citation-${marker[1]}`} className={`${MARKER_CLASS} hover:underline`}>
             [{marker[1]}]
           </a>
         );
