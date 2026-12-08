@@ -4,13 +4,13 @@ end-to-end server."""
 import hashlib
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from datetime import date
 from pathlib import Path
 
 import anyio
 
-from echolens.generation import CitableChunk, GeneratedAnswer
+from echolens.generation import NO_ANSWER, CitableChunk
 from echolens.sources import VideoMetadata
 from echolens.speakers import Speakers
 from echolens.transcription import Transcript, TranscriptionError, TranscriptSegment
@@ -183,18 +183,32 @@ class FakeEmbedder:
 
 class FakeGenerator:
     """Deterministic stand-in for the LLM: answers from the top passage and cites it, or
-    reports that the passages don't answer the question."""
+    reports that the passages don't answer the question. Streams its reply word by word, or
+    as the given `reply` pieces; `error_after` pieces in, it fails with `error` (at once when
+    `error_after` is 0)."""
 
-    def __init__(self, *, found: bool = True, error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        found: bool = True,
+        reply: list[str] | None = None,
+        error: Exception | None = None,
+        error_after: int = 0,
+    ) -> None:
         self.found = found
+        self.reply = reply
         self.error = error
+        self.error_after = error_after
         self.calls: list[tuple[str, list[CitableChunk]]] = []
 
-    async def answer(self, question: str, passages: list[CitableChunk]) -> GeneratedAnswer:
+    async def stream(self, question: str, passages: list[CitableChunk]) -> AsyncIterator[str]:
         self.calls.append((question, passages))
+        top = passages[0]
+        reply = f"{top.text} [{top.number}]" if self.found else NO_ANSWER
+        pieces = self.reply or re.findall(r"\S+\s*", reply)
+        for sent, word in enumerate(pieces):
+            if self.error and sent == self.error_after:
+                raise self.error
+            yield word
         if self.error:
             raise self.error
-        if not self.found:
-            return GeneratedAnswer(found=False, text="", cited=[])
-        top = passages[0]
-        return GeneratedAnswer(found=True, text=f"{top.text} [{top.number}]", cited=[top.number])

@@ -1,6 +1,7 @@
 """Ask: retrieve the chunks relevant to a question and answer from them with Citations."""
 
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
 import asyncpg
@@ -8,7 +9,7 @@ import asyncpg
 from echolens import ingestion
 from echolens.chunk_index import ChunkIndex, ScoredChunk
 from echolens.embedding import Embedder
-from echolens.generation import AnswerGenerator, CitableChunk
+from echolens.generation import AnswerGenerator, AnswerReader, CitableChunk
 from echolens.ingestion import CitedSource
 from echolens.sources import SourceKind
 
@@ -38,10 +39,17 @@ class Answer:
     citations: list[Citation]
 
 
+@dataclass(frozen=True)
+class AnswerDelta:
+    """The next piece of the answer's text, as it is generated."""
+
+    text: str
+
+
 _NOT_FOUND_ANSWER = Answer(found=False, text=NOT_FOUND, citations=[])
 
 
-async def ask(
+async def ask_streaming(
     question: str,
     *,
     pool: asyncpg.Pool,
@@ -51,12 +59,15 @@ async def ask(
     top_k: int,
     min_score: float,
     source_ids: set[uuid.UUID] | None = None,
-) -> Answer:
+) -> AsyncIterator[AnswerDelta | Answer]:
     """Answer from the archive only: from the given Sources, or from all of them when
-    `source_ids` is None. When nothing relevant is retrieved, or the generator finds the
-    evidence insufficient, the answer is NOT_FOUND."""
+    `source_ids` is None. Yields the answer's text in pieces as it is generated, then the
+    Answer with its Citations, always last. When nothing relevant is retrieved, or the
+    generator finds the evidence insufficient, the Answer is NOT_FOUND; its text replaces
+    any pieces streamed before."""
     if source_ids is not None and not source_ids:
-        return _NOT_FOUND_ANSWER
+        yield _NOT_FOUND_ANSWER
+        return
     hits = await index.search(
         await embedder.embed_query(question), limit=top_k, source_ids=source_ids
     )
@@ -68,26 +79,30 @@ async def ask(
         for number, hit in enumerate((h for h in hits if h.source_id in sources), start=1)
     }
     if not retrieved:
-        return _NOT_FOUND_ANSWER
+        yield _NOT_FOUND_ANSWER
+        return
 
-    generated = await generator.answer(
-        question,
-        [
-            CitableChunk(
-                number,
-                source.title,
-                hit.start_seconds,
-                hit.end_seconds,
-                hit.text,
-                hosts=tuple(source.speakers.hosts),
-                guests=tuple(source.speakers.guests),
-            )
-            for number, (hit, source) in retrieved.items()
-        ],
-    )
+    passages = [
+        CitableChunk(
+            number,
+            source.title,
+            hit.start_seconds,
+            hit.end_seconds,
+            hit.text,
+            hosts=tuple(source.speakers.hosts),
+            guests=tuple(source.speakers.guests),
+        )
+        for number, (hit, source) in retrieved.items()
+    ]
+    reader = AnswerReader(passages)
+    async for piece in generator.stream(question, passages):
+        if shown := reader.feed(piece):
+            yield AnswerDelta(shown)
+    generated = reader.finish()
     if not generated.found:
-        return _NOT_FOUND_ANSWER
-    return Answer(
+        yield _NOT_FOUND_ANSWER
+        return
+    yield Answer(
         found=True,
         text=generated.text,
         citations=[_citation(number, *retrieved[number]) for number in generated.cited],
