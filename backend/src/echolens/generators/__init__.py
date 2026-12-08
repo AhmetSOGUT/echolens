@@ -14,7 +14,7 @@ from echolens.rewriting import QueryRewriter
 from echolens.speakers import SpeakerExtractor
 
 
-def _clients(settings: Settings) -> list[ChatClient]:
+def chat_clients(settings: Settings) -> list[ChatClient]:
     """One client per provider in `ECHOLENS_GENERATION_CHAIN`, in its order."""
     keys_and_models = {
         "groq": (settings.groq_api_key, settings.groq_model),
@@ -31,12 +31,12 @@ def _clients(settings: Settings) -> list[ChatClient]:
 
 
 def build_generators(settings: Settings) -> list[AnswerGenerator]:
-    return [ChatAnswerGenerator(c) for c in _clients(settings)]
+    return [ChatAnswerGenerator(c) for c in chat_clients(settings)]
 
 
 def build_rewriters(settings: Settings) -> list[QueryRewriter]:
-    return [ChatQueryRewriter(c) for c in _clients(settings)]
+    return [ChatQueryRewriter(c) for c in chat_clients(settings)]
 
 
 def build_speaker_extractors(settings: Settings) -> list[SpeakerExtractor]:
-    return [ChatSpeakerExtractor(c) for c in _clients(settings)]
+    return [ChatSpeakerExtractor(c) for c in chat_clients(settings)]

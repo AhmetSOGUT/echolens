@@ -54,6 +54,34 @@ jobs:
           exit 1
       - name: Test
         run: uv run pytest
+      # Retrieval quality on the golden set (eval/README.md, docs/adr/0005). No language
+      # model is asked; queries and transcripts are embedded with Gemini, which needs the
+      # GEMINI_API_KEY secret (absent in forks' pull requests: the gate is then skipped).
+      # The search settings are pinned, so the gate doesn't move with the app's defaults;
+      # min-score 0 measures ranking alone (the default threshold was tuned for bge-m3).
+      - name: Retrieval quality gate
+        env:
+          ECHOLENS_EMBEDDER: gemini
+          ECHOLENS_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TOP_K: "8"
+          RECALL_K: "1"
+          MIN_RECALL: "0.8"
+          MIN_MRR: "0.85"
+        run: |
+          if [ -z "$ECHOLENS_GEMINI_API_KEY" ]; then
+            echo "::warning::The GEMINI_API_KEY secret isn't set: the retrieval quality gate was skipped."
+            exit 0
+          fi
+          uv run echolens eval retrieval --golden ../eval/seed/golden.json \
+            --top-k "$TOP_K" --min-score 0 --recall-k "$RECALL_K" \
+            --min-recall "$MIN_RECALL" --min-mrr "$MIN_MRR" --out retrieval-report.json
+      - name: Upload the retrieval report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: retrieval-report
+          path: backend/retrieval-report.json
+          if-no-files-found: ignore
 
   frontend:
     runs-on: ubuntu-latest

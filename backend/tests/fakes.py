@@ -11,6 +11,7 @@ from typing import ClassVar
 
 import anyio
 
+from echolens.evaluation.judging import Judgement
 from echolens.generation import NO_ANSWER, TRANSLATIONS, CitableChunk
 from echolens.providers import ServedBy
 from echolens.rewriting import ConversationTurn
@@ -256,3 +257,37 @@ class FakeQueryRewriter:
         if self.error:
             raise self.error
         return f"{question} ({history[-1].question})"
+
+
+class FakeJudge:
+    """Stand-in for the LLM judge: gives every answer the same scores, or raises an error."""
+
+    def __init__(
+        self,
+        *,
+        faithfulness: float = 1.0,
+        relevance: float = 1.0,
+        error: Exception | None = None,
+        provider: str = "fake",
+    ) -> None:
+        self.served_by = ServedBy(provider, "fake-judge")
+        self.scores = Judgement(faithfulness=faithfulness, relevance=relevance)
+        self.error = error
+        self.calls: list[tuple[str, str, list[str]]] = []
+
+    async def judge(self, question: str, answer: str, evidence: Sequence[str]) -> Judgement:
+        self.calls.append((question, answer, list(evidence)))
+        if self.error:
+            raise self.error
+        return self.scores
+
+
+class FakeDrafter:
+    """Stand-in for the LLM that drafts golden questions: asks about the passage's first
+    three words, in brackets with the language: "[tr] What about <words>?"."""
+
+    def __init__(self, *, provider: str = "fake") -> None:
+        self.served_by = ServedBy(provider, "fake-drafter")
+
+    async def draft(self, passage: str, language: str) -> str:
+        return f"[{language}] What about {' '.join(passage.split()[:3])}?"

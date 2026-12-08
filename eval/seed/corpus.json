@@ -1,0 +1,272 @@
+{
+  "sources": [
+    {
+      "key": "vector-search",
+      "title": "Data Talks: How vector search works",
+      "language": "en",
+      "segments": [
+        {
+          "start_seconds": 0,
+          "end_seconds": 15,
+          "text": "Welcome to Data Talks, today we are talking about vector search."
+        },
+        {
+          "start_seconds": 15,
+          "end_seconds": 30,
+          "text": "A vector database stores numbers that describe the meaning of text."
+        },
+        {
+          "start_seconds": 30,
+          "end_seconds": 45,
+          "text": "An embedding model turns each sentence into a list of about a thousand numbers."
+        },
+        {
+          "start_seconds": 45,
+          "end_seconds": 60,
+          "text": "Two sentences with similar meaning get vectors that point in the same direction."
+        },
+        {
+          "start_seconds": 60,
+          "end_seconds": 75,
+          "text": "To measure that, most systems use cosine similarity."
+        },
+        {
+          "start_seconds": 75,
+          "end_seconds": 90,
+          "text": "Qdrant is an open source vector database written in Rust."
+        },
+        {
+          "start_seconds": 90,
+          "end_seconds": 105,
+          "text": "It groups vectors into collections, and every point can carry a JSON payload."
+        },
+        {
+          "start_seconds": 105,
+          "end_seconds": 120,
+          "text": "Exact search compares the query with every vector, which gets slow at scale."
+        },
+        {
+          "start_seconds": 120,
+          "end_seconds": 135,
+          "text": "So databases build an HNSW graph for approximate nearest neighbour search."
+        },
+        {
+          "start_seconds": 135,
+          "end_seconds": 150,
+          "text": "HNSW trades a little accuracy for answers in a few milliseconds."
+        },
+        {
+          "start_seconds": 150,
+          "end_seconds": 165,
+          "text": "Keyword search is still useful for names and rare words."
+        },
+        {
+          "start_seconds": 165,
+          "end_seconds": 180,
+          "text": "Combining both is called hybrid search, and that is our topic next week."
+        }
+      ]
+    },
+    {
+      "key": "sourdough",
+      "title": "Weekend Kitchen: Sourdough from scratch",
+      "language": "en",
+      "segments": [
+        {
+          "start_seconds": 0,
+          "end_seconds": 15,
+          "text": "Hello and welcome to the Weekend Kitchen podcast."
+        },
+        {
+          "start_seconds": 15,
+          "end_seconds": 30,
+          "text": "Today we bake sourdough bread with nothing but flour, water and salt."
+        },
+        {
+          "start_seconds": 30,
+          "end_seconds": 45,
+          "text": "The starter is a living culture of wild yeast and bacteria."
+        },
+        {
+          "start_seconds": 45,
+          "end_seconds": 60,
+          "text": "Feed it equal weights of flour and water once a day to keep it active."
+        },
+        {
+          "start_seconds": 60,
+          "end_seconds": 75,
+          "text": "When it doubles in size within six hours, it is ready to use."
+        },
+        {
+          "start_seconds": 75,
+          "end_seconds": 90,
+          "text": "Mix one hundred grams of starter with five hundred grams of flour."
+        },
+        {
+          "start_seconds": 90,
+          "end_seconds": 105,
+          "text": "Add three hundred and fifty grams of water and ten grams of salt."
+        },
+        {
+          "start_seconds": 105,
+          "end_seconds": 120,
+          "text": "Fold the dough every half hour during the first two hours."
+        },
+        {
+          "start_seconds": 120,
+          "end_seconds": 135,
+          "text": "Then let it rise slowly in the fridge overnight, for about twelve hours."
+        },
+        {
+          "start_seconds": 135,
+          "end_seconds": 150,
+          "text": "Bake it at two hundred and fifty degrees in a covered cast iron pot."
+        },
+        {
+          "start_seconds": 150,
+          "end_seconds": 165,
+          "text": "Take the lid off after twenty minutes so the crust turns dark and crisp."
+        },
+        {
+          "start_seconds": 165,
+          "end_seconds": 180,
+          "text": "Wait an hour before cutting, or the inside will be gummy."
+        }
+      ]
+    },
+    {
+      "key": "marathon",
+      "title": "Running Notes: Your first marathon",
+      "language": "en",
+      "segments": [
+        {
+          "start_seconds": 0,
+          "end_seconds": 15,
+          "text": "This is Running Notes, and my guest today has coached marathon runners for twenty years."
+        },
+        {
+          "start_seconds": 15,
+          "end_seconds": 30,
+          "text": "Most beginners need about sixteen to twenty weeks to prepare for a marathon."
+        },
+        {
+          "start_seconds": 30,
+          "end_seconds": 45,
+          "text": "Eighty percent of your runs should be easy, at a pace where you can still talk."
+        },
+        {
+          "start_seconds": 45,
+          "end_seconds": 60,
+          "text": "The long run on the weekend is the most important workout of the week."
+        },
+        {
+          "start_seconds": 60,
+          "end_seconds": 75,
+          "text": "Build it up slowly, and never add more than ten percent of distance per week."
+        },
+        {
+          "start_seconds": 75,
+          "end_seconds": 90,
+          "text": "Every fourth week, cut your mileage back so the body can recover."
+        },
+        {
+          "start_seconds": 90,
+          "end_seconds": 105,
+          "text": "In the last three weeks before the race, you taper and run less."
+        },
+        {
+          "start_seconds": 105,
+          "end_seconds": 120,
+          "text": "On race day, start slower than you think you should."
+        },
+        {
+          "start_seconds": 120,
+          "end_seconds": 135,
+          "text": "Take carbohydrate gels every forty five minutes after the first hour."
+        },
+        {
+          "start_seconds": 135,
+          "end_seconds": 150,
+          "text": "Most runners who hit the wall simply ran out of glycogen."
+        },
+        {
+          "start_seconds": 150,
+          "end_seconds": 165,
+          "text": "Sleep is the cheapest recovery tool there is."
+        },
+        {
+          "start_seconds": 165,
+          "end_seconds": 180,
+          "text": "Good luck, and enjoy the finish line."
+        }
+      ]
+    },
+    {
+      "key": "galata-tower",
+      "title": "Şehir Hikâyeleri: Galata Kulesi",
+      "language": "tr",
+      "segments": [
+        {
+          "start_seconds": 0,
+          "end_seconds": 15,
+          "text": "Merhaba, Şehir Hikâyeleri'ne hoş geldiniz."
+        },
+        {
+          "start_seconds": 15,
+          "end_seconds": 30,
+          "text": "Bugün Galata Kulesi'nin tarihini konuşacağız."
+        },
+        {
+          "start_seconds": 30,
+          "end_seconds": 45,
+          "text": "Kule, on dördüncü yüzyılda Cenevizliler tarafından inşa edildi."
+        },
+        {
+          "start_seconds": 45,
+          "end_seconds": 60,
+          "text": "O dönemde adı İsa Kulesi idi ve surların bir parçasıydı."
+        },
+        {
+          "start_seconds": 60,
+          "end_seconds": 75,
+          "text": "On yedinci yüzyılda Hezarfen Ahmed Çelebi'nin buradan uçtuğu anlatılır."
+        },
+        {
+          "start_seconds": 75,
+          "end_seconds": 90,
+          "text": "Efsaneye göre yapma kanatlarla Üsküdar'a kadar süzüldü."
+        },
+        {
+          "start_seconds": 90,
+          "end_seconds": 105,
+          "text": "Osmanlı döneminde kule yangın gözetleme kulesi olarak kullanıldı."
+        },
+        {
+          "start_seconds": 105,
+          "end_seconds": 120,
+          "text": "Yangınlar sık olduğu için bekçiler gece gündüz şehri izledi."
+        },
+        {
+          "start_seconds": 120,
+          "end_seconds": 135,
+          "text": "Kule bugün altmış yedi metre yüksekliğinde."
+        },
+        {
+          "start_seconds": 135,
+          "end_seconds": 150,
+          "text": "Tepesindeki seyir terasından tüm tarihi yarımada görülebilir."
+        },
+        {
+          "start_seconds": 150,
+          "end_seconds": 165,
+          "text": "Gelecek bölümde Kız Kulesi'ni anlatacağız."
+        },
+        {
+          "start_seconds": 165,
+          "end_seconds": 180,
+          "text": "Dinlediğiniz için teşekkürler."
+        }
+      ]
+    }
+  ]
+}
