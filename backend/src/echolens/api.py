@@ -19,11 +19,12 @@ from echolens.config import Settings
 from echolens.embedders import build_embedder
 from echolens.embedding import Embedder, EmbeddingError
 from echolens.generation import AnswerGenerator, GenerationError
-from echolens.generators import build_generator
+from echolens.generators import build_generator, build_rewriter
 from echolens.ingestion import IngestionJob, JobStatus, Source
 from echolens.licensing import license_warning
 from echolens.queue import IngestionQueue
 from echolens.readiness import check_dependencies
+from echolens.rewriting import ConversationTurn, QueryRewriter
 from echolens.source_collections import Collection
 from echolens.sources import SourceKind, SourceRejected, VideoMetadata
 from echolens.uploads import EmptyUpload, FileUploadAdapter, NotMedia, UploadTooLarge
@@ -167,10 +168,20 @@ class YouTubeIn(BaseModel):
     collection_id: uuid.UUID | None = None  # the Collection to add it into
 
 
+class TurnIn(BaseModel):
+    """An earlier question in the conversation and the answer it got."""
+
+    question: str = Field(max_length=2000)
+    answer: str = Field(max_length=20000)
+
+
 class AskIn(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     # Answer only from this Collection's Sources; from the whole archive when None.
     collection_id: uuid.UUID | None = None
+    # The conversation so far, oldest first; only its last few turns are used. When there
+    # is any, the question is a follow-up and is rewritten into a standalone query first.
+    history: list[TurnIn] = Field(default_factory=list, max_length=50)
 
 
 class CitationOut(BaseModel):
@@ -192,6 +203,8 @@ class AnswerOut(BaseModel):
     found: bool
     answer: str
     citations: list[CitationOut]
+    # What a follow-up was rewritten into and searched for; null for a first question.
+    rewritten_query: str | None
 
     @classmethod
     def of(cls, answer: asking.Answer) -> "AnswerOut":
@@ -199,6 +212,7 @@ class AnswerOut(BaseModel):
             found=answer.found,
             answer=answer.text,
             citations=[CitationOut(**c.__dict__) for c in answer.citations],
+            rewritten_query=answer.rewritten_query,
         )
 
 
@@ -232,6 +246,12 @@ async def _server_sent_events(
         yield _sse("error", {"detail": "Something went wrong while answering."})
 
 
+def _recent_turns(history: list[TurnIn], turns: int) -> list[ConversationTurn]:
+    """The conversation's last `turns` turns, oldest first."""
+    recent = history[-turns:] if turns > 0 else []
+    return [ConversationTurn(t.question, t.answer) for t in recent]
+
+
 def _pool(request: Request) -> asyncpg.Pool:
     pool: asyncpg.Pool = request.app.state.pool
     return pool
@@ -252,11 +272,13 @@ def create_app(
     embedder: Embedder | None = None,
     generator: AnswerGenerator | None = None,
     youtube: YouTubeResolver | None = None,
+    rewriter: QueryRewriter | None = None,
 ) -> FastAPI:
     """The EchoLens API. Providers default to the configured ones; tests pass fakes."""
     settings = settings or Settings()
     embedder = embedder or build_embedder(settings)
     generator = generator or build_generator(settings)
+    rewriter = rewriter or build_rewriter(settings)
     youtube = youtube or YtDlpResolver(max_duration_seconds=settings.max_video_seconds)
 
     @asynccontextmanager
@@ -474,6 +496,8 @@ def create_app(
             top_k=settings.ask_top_k,
             min_score=settings.ask_min_score,
             source_ids=source_ids,
+            history=_recent_turns(body.history, settings.ask_history_turns),
+            rewriter=rewriter,
         )
         if "text/event-stream" in request.headers.get("accept", ""):
             return StreamingResponse(

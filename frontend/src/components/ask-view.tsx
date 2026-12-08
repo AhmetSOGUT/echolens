@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useState, useSyncExternalStore } from "react";
 
 import { CollectionSelect, useCollectionChoice } from "@/components/collections";
 import { YouTubePlayer, type PlayerPosition } from "@/components/youtube-player";
@@ -18,9 +18,17 @@ const TIMESTAMP_CLASS = "font-mono text-sky-700 hover:underline dark:text-sky-40
 
 const MARKER_CLASS = "mx-0.5 align-super text-xs font-medium text-sky-700 dark:text-sky-400";
 
-/** Render the answer's [n] markers as links to their Citations. While `streaming`, more text
- * is on its way and the Citations aren't there yet, so the markers aren't links. */
-function AnswerText({ text, streaming = false }: { text: string; streaming?: boolean }) {
+/** Render the answer's [n] markers as links to its `turn`'s Citations. While `streaming`, more
+ * text is on its way and the Citations aren't there yet, so the markers aren't links. */
+function AnswerText({
+  turn,
+  text,
+  streaming = false,
+}: {
+  turn: number;
+  text: string;
+  streaming?: boolean;
+}) {
   const parts = text.split(/(\[\d+\])/);
   return (
     <p data-testid="answer" className="leading-7 text-zinc-800 dark:text-zinc-200" aria-busy={streaming}>
@@ -35,7 +43,7 @@ function AnswerText({ text, streaming = false }: { text: string; streaming?: boo
           );
         }
         return (
-          <a key={i} href={`#citation-${marker[1]}`} className={`${MARKER_CLASS} hover:underline`}>
+          <a key={i} href={`#citation-${turn}-${marker[1]}`} className={`${MARKER_CLASS} hover:underline`}>
             [{marker[1]}]
           </a>
         );
@@ -50,14 +58,81 @@ function AnswerText({ text, streaming = false }: { text: string; streaming?: boo
   );
 }
 
+/** Questions and answers so far, oldest first. */
+type Turn = { question: string; answer: Answer };
+
+/** Where the conversation is kept in the browser, so it survives a reload. */
+const CONVERSATION_KEY = "echolens.conversation";
+
+/** How many of the last turns go with a follow-up; the backend uses at most a few. */
+const HISTORY_TURNS = 6;
+
+const NO_TURNS: Turn[] = [];
+
+function parseConversation(raw: string | null): Turn[] {
+  try {
+    const stored: unknown = JSON.parse(raw ?? "[]");
+    return Array.isArray(stored) ? (stored as Turn[]) : NO_TURNS;
+  } catch {
+    return NO_TURNS;
+  }
+}
+
+/** The conversation as last read from localStorage, parsed once per change. */
+let stored: { raw: string | null; turns: Turn[] } = { raw: null, turns: NO_TURNS };
+/** The conversation, when localStorage refused it (full or unavailable): it still works until
+ * the page reloads. */
+let unsaved: Turn[] | null = null;
+const listeners = new Set<() => void>();
+
+function getConversation(): Turn[] {
+  if (unsaved) return unsaved;
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(CONVERSATION_KEY);
+  } catch {
+    // Unavailable: no conversation was kept.
+  }
+  if (raw !== stored.raw) stored = { raw, turns: parseConversation(raw) };
+  return stored.turns;
+}
+
+function setConversation(turns: Turn[]) {
+  try {
+    if (turns.length) localStorage.setItem(CONVERSATION_KEY, JSON.stringify(turns));
+    else localStorage.removeItem(CONVERSATION_KEY);
+    unsaved = null;
+  } catch {
+    unsaved = turns;
+  }
+  listeners.forEach((listener) => listener());
+}
+
+function subscribeToConversation(listener: () => void) {
+  listeners.add(listener);
+  window.addEventListener("storage", listener); // changed in another tab
+  return () => {
+    listeners.delete(listener);
+    window.removeEventListener("storage", listener);
+  };
+}
+
+/** The conversation, kept in localStorage so it survives a reload. Empty on the server, which
+ * can't see localStorage. */
+function useConversation(): Turn[] {
+  return useSyncExternalStore(subscribeToConversation, getConversation, () => NO_TURNS);
+}
+
 export function AskView() {
   const [question, setQuestion] = useState("");
-  const [asking, setAsking] = useState(false);
-  const [answer, setAnswer] = useState<Answer | null>(null);
-  /** The answer's text so far, while it streams in. */
+  const turns = useConversation();
+  /** The question being answered, while it is. */
+  const [pending, setPending] = useState<string | null>(null);
+  /** Its answer's text so far, while it streams in. */
   const [streamed, setStreamed] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [player, setPlayer] = useState<PlayerPosition | null>(null);
+  /** The embedded player, under the turn whose Citation started it. */
+  const [player, setPlayer] = useState<{ turn: number; position: PlayerPosition } | null>(null);
   const [collections, setCollections] = useState<Collection[]>([]);
   const collection = useCollectionChoice(collections);
 
@@ -66,31 +141,45 @@ export function AskView() {
     api.listCollections().then(setCollections, () => setCollections([]));
   }, []);
 
-  function play(citation: Citation, videoId: string) {
+  function play(turn: number, citation: Citation, videoId: string) {
     setPlayer((previous) => ({
-      videoId,
-      title: citation.source_title,
-      seconds: citation.start_seconds,
-      seek: (previous?.seek ?? 0) + 1,
+      turn,
+      position: {
+        videoId,
+        title: citation.source_title,
+        seconds: citation.start_seconds,
+        seek: (previous?.position.seek ?? 0) + 1,
+      },
     }));
   }
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!question.trim()) return;
-    setAsking(true);
+    const asked = question.trim();
+    if (!asked) return;
+    const history = turns
+      .slice(-HISTORY_TURNS)
+      .map((t) => ({ question: t.question, answer: t.answer.answer }));
+    setPending(asked);
+    setQuestion("");
     setError(null);
-    setPlayer(null);
-    setAnswer(null);
     setStreamed("");
     try {
-      setAnswer(await api.ask(question, collection.chosen, setStreamed));
+      const answer = await api.ask(asked, collection.chosen, history, setStreamed);
+      setConversation([...getConversation(), { question: asked, answer }]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not get an answer");
+      setQuestion(asked); // to ask it again
     } finally {
+      setPending(null);
       setStreamed(null);
-      setAsking(false);
     }
+  }
+
+  function newConversation() {
+    setConversation([]);
+    setPlayer(null);
+    setError(null);
   }
 
   return (
@@ -98,7 +187,48 @@ export function AskView() {
       <Link href="/" className="text-sm text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100">
         ← All sources
       </Link>
-      <h1 className="text-3xl font-semibold tracking-tight">Ask the archive</h1>
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <h1 className="text-3xl font-semibold tracking-tight">Ask the archive</h1>
+        {turns.length > 0 && (
+          <button
+            type="button"
+            onClick={newConversation}
+            disabled={pending !== null}
+            className="rounded-md border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-900"
+          >
+            New conversation
+          </button>
+        )}
+      </div>
+
+      {turns.length > 0 && (
+        <ol className="space-y-10">
+          {turns.map((turn, i) => (
+            <li key={i} data-testid="turn" className="space-y-4">
+              <QuestionHeading question={turn.question} />
+              {turn.answer.rewritten_query && (
+                <p className="text-sm text-zinc-500">Searched for: {turn.answer.rewritten_query}</p>
+              )}
+              <AnswerBlock
+                turn={i + 1}
+                answer={turn.answer}
+                player={player?.turn === i + 1 ? player.position : null}
+                onPlay={play}
+              />
+            </li>
+          ))}
+        </ol>
+      )}
+
+      {pending !== null && (
+        <section aria-live="polite" className="space-y-4">
+          <QuestionHeading question={pending} />
+          {streamed && <AnswerText turn={turns.length + 1} text={streamed} streaming />}
+        </section>
+      )}
+
+      {error && <p className="text-red-600">{error}</p>}
+
       <form onSubmit={submit} className="flex flex-col gap-3 sm:flex-row">
         <label htmlFor="question" className="sr-only">
           Question
@@ -107,16 +237,16 @@ export function AskView() {
           id="question"
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
-          placeholder="What did they say about…?"
+          placeholder={turns.length ? "Ask a follow-up…" : "What did they say about…?"}
           maxLength={2000}
           className="flex-1 rounded-md border border-zinc-300 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-950"
         />
         <button
           type="submit"
-          disabled={asking || !question.trim()}
+          disabled={pending !== null || !question.trim()}
           className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
         >
-          {asking ? "Searching…" : "Ask"}
+          {pending !== null ? "Searching…" : "Ask"}
         </button>
       </form>
       {collections.length > 0 && (
@@ -129,45 +259,55 @@ export function AskView() {
           onChange={collection.setValue}
         />
       )}
-
-      {error && <p className="text-red-600">{error}</p>}
-
-      {!answer && streamed && (
-        <section aria-live="polite">
-          <AnswerText text={streamed} streaming />
-        </section>
-      )}
-
-      {answer && (
-        <section aria-live="polite" className="space-y-6">
-          {answer.found ? (
-            <AnswerText text={answer.answer} />
-          ) : (
-            <p className="rounded-md bg-zinc-100 px-4 py-3 text-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
-              {answer.answer}
-            </p>
-          )}
-          {player && <YouTubePlayer position={player} />}
-          {answer.citations.length > 0 && (
-            <div className="space-y-3">
-              <h2 className="text-sm font-medium uppercase tracking-wide text-zinc-500">Citations</h2>
-              <ol className="space-y-3">
-                {answer.citations.map((c) => (
-                  <li
-                    key={c.number}
-                    id={`citation-${c.number}`}
-                    className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800"
-                  >
-                    <CitationHeader citation={c} onPlay={play} />
-                    <CitationQuote citation={c} />
-                  </li>
-                ))}
-              </ol>
-            </div>
-          )}
-        </section>
-      )}
     </div>
+  );
+}
+
+function QuestionHeading({ question }: { question: string }) {
+  return <h2 className="text-lg font-medium text-zinc-900 dark:text-zinc-100">{question}</h2>;
+}
+
+/** One turn's answer and its Citations. Citation ids are numbered by `turn`, so the answers
+ * of a conversation can link to their own. */
+function AnswerBlock({
+  turn,
+  answer,
+  player,
+  onPlay,
+}: {
+  turn: number;
+  answer: Answer;
+  player: PlayerPosition | null;
+  onPlay: (turn: number, citation: Citation, videoId: string) => void;
+}) {
+  return (
+    <section className="space-y-6">
+      {answer.found ? (
+        <AnswerText turn={turn} text={answer.answer} />
+      ) : (
+        <p className="rounded-md bg-zinc-100 px-4 py-3 text-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
+          {answer.answer}
+        </p>
+      )}
+      {player && <YouTubePlayer position={player} />}
+      {answer.citations.length > 0 && (
+        <div className="space-y-3">
+          <h3 className="text-sm font-medium uppercase tracking-wide text-zinc-500">Citations</h3>
+          <ol className="space-y-3">
+            {answer.citations.map((c) => (
+              <li
+                key={c.number}
+                id={`citation-${turn}-${c.number}`}
+                className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800"
+              >
+                <CitationHeader citation={c} onPlay={(c, videoId) => onPlay(turn, c, videoId)} />
+                <CitationQuote citation={c} />
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+    </section>
   );
 }
 

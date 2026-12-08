@@ -29,6 +29,7 @@ from tests.fakes import (
     SEARCH_TALK,
     FakeEmbedder,
     FakeGenerator,
+    FakeQueryRewriter,
     FakeSpeakerExtractor,
     FakeTranscriber,
     FakeYouTubeResolver,
@@ -40,10 +41,13 @@ FLAKY_VIDEO_ID = "e2eFlaky002"
 PLAYLIST = Playlist(title="Search talks", video_ids=["e2eSteady01", FLAKY_VIDEO_ID])
 # A video the Collections test adds into a Collection: the search talk under its own title.
 COLLECTED_VIDEO_ID = "e2eCollect1"
+# A video the conversation test asks about: the search talk under its own title.
+CONVERSATION_VIDEO_ID = "e2eConvo001"
 TITLES = {
     "e2eSteady01": "Steady talk",
     FLAKY_VIDEO_ID: "Flaky talk",
     COLLECTED_VIDEO_ID: "Collected talk",
+    CONVERSATION_VIDEO_ID: "Conversation recording",
 }
 # The playlist's talks are about something else, so they never tie with the search talk
 # in another test's answer.
@@ -160,6 +164,7 @@ def create_e2e_app() -> FastAPI:
         settings,
         embedder=FakeEmbedder(),
         generator=FakeGenerator(),
+        rewriter=FakeQueryRewriter(),
         youtube=E2EYouTubeResolver(),
     )
     api_lifespan = app.router.lifespan_context

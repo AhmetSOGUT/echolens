@@ -30,7 +30,7 @@ test("clicking a Citation's Timestamp starts the embedded YouTube player at that
   const answer = page.getByTestId("answer");
   await expect(answer).toContainText("Qdrant keeps those embeddings in collections.");
   await expect(answer).toContainText("[1]");
-  const citation = page.locator("#citation-1");
+  const citation = page.locator("#citation-1-1");
   await expect(citation).toContainText("Qdrant keeps those embeddings in collections.");
   await expect(citation).toContainText("Search engines, explained");
   await expect(citation).toContainText("The Search Show");

@@ -12,6 +12,7 @@ from typing import ClassVar
 import anyio
 
 from echolens.generation import NO_ANSWER, TRANSLATIONS, CitableChunk
+from echolens.rewriting import ConversationTurn
 from echolens.sources import VideoMetadata
 from echolens.speakers import Speakers
 from echolens.transcription import Transcript, TranscriptionError, TranscriptSegment
@@ -228,3 +229,18 @@ class FakeGenerator:
             yield word
         if self.error:
             raise self.error
+
+
+class FakeQueryRewriter:
+    """Stand-in for the LLM that makes a follow-up standalone: crudely, by adding the last
+    turn's question in brackets, "<follow-up> (<last question>)". Or raises a given error."""
+
+    def __init__(self, *, error: Exception | None = None) -> None:
+        self.error = error
+        self.calls: list[tuple[str, list[ConversationTurn]]] = []
+
+    async def rewrite(self, question: str, history: Sequence[ConversationTurn]) -> str:
+        self.calls.append((question, list(history)))
+        if self.error:
+            raise self.error
+        return f"{question} ({history[-1].question})"

@@ -31,8 +31,8 @@ test("a video added into a Collection answers questions scoped to it, and deleti
   await page.getByLabel("Search in").selectOption({ label: name });
   await page.getByLabel("Question").fill(QUESTION);
   await page.getByRole("button", { name: "Ask", exact: true }).click();
-  await expect(page.locator("#citation-1")).toContainText("Collected talk");
-  await expect(page.locator("[id^=citation-]")).toHaveCount(1);
+  await expect(page.locator("#citation-1-1")).toContainText("Collected talk");
+  await expect(page.locator("[id^=citation-1-]")).toHaveCount(1);
 
   // Deleted, it is gone from the library and from its Collection.
   await page.getByRole("link", { name: "All sources" }).click();

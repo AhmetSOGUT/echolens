@@ -15,11 +15,18 @@ from echolens.config import Settings
 from echolens.embedding import Embedder
 from echolens.generation import AnswerGenerator
 from echolens.readiness import check_dependencies
+from echolens.rewriting import QueryRewriter
 from echolens.speakers import SpeakerExtractor
 from echolens.transcription import Transcriber
 from echolens.worker import build_worker
 from echolens.youtube import YouTubeResolver
-from tests.fakes import FakeEmbedder, FakeGenerator, FakeSpeakerExtractor, FakeYouTubeResolver
+from tests.fakes import (
+    FakeEmbedder,
+    FakeGenerator,
+    FakeQueryRewriter,
+    FakeSpeakerExtractor,
+    FakeYouTubeResolver,
+)
 
 
 class ClientFactory(Protocol):
@@ -30,6 +37,7 @@ class ClientFactory(Protocol):
         embedder: Embedder | None = None,
         generator: AnswerGenerator | None = None,
         youtube: YouTubeResolver | None = None,
+        rewriter: QueryRewriter | None = None,
     ) -> AbstractAsyncContextManager[httpx.AsyncClient]: ...
 
 
@@ -125,12 +133,14 @@ def make_client() -> ClientFactory:
         embedder: Embedder | None = None,
         generator: AnswerGenerator | None = None,
         youtube: YouTubeResolver | None = None,
+        rewriter: QueryRewriter | None = None,
     ) -> AsyncIterator[httpx.AsyncClient]:
         app = create_app(
             settings,
             embedder=embedder or FakeEmbedder(),
             generator=generator or FakeGenerator(),
             youtube=youtube or FakeYouTubeResolver(),
+            rewriter=rewriter or FakeQueryRewriter(),
         )
         transport = httpx.ASGITransport(app=app)
         async with (

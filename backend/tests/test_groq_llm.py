@@ -7,7 +7,12 @@ import httpx
 import pytest
 
 from echolens.generation import CitableChunk, GenerationError
-from echolens.generators.groq import GroqAnswerGenerator, GroqSpeakerExtractor
+from echolens.generators.groq import (
+    GroqAnswerGenerator,
+    GroqQueryRewriter,
+    GroqSpeakerExtractor,
+)
+from echolens.rewriting import ConversationTurn
 from echolens.speakers import SpeakerExtractionError, Speakers
 
 PASSAGES = [
@@ -155,3 +160,38 @@ async def test_the_answer_prompt_gives_each_passages_language_so_it_can_be_trans
     first, second = prompt.split("\n\n[2]")
     assert "Language: en" in first
     assert "Language:" not in second  # unknown for this upload
+
+
+def _rewriter(groq: FakeGroq) -> GroqQueryRewriter:
+    return GroqQueryRewriter(
+        api_key="test-key", model="openai/gpt-oss-120b", transport=httpx.MockTransport(groq.handle)
+    )
+
+
+HISTORY = [
+    ConversationTurn("Kubernetes nedir?", "Kubernetes bir konteyner orkestratörüdür [1]."),
+    ConversationTurn("Kim anlattı?", "Konuşmacı Kelsey Hightower [2]."),
+]
+
+
+async def test_the_rewriter_returns_the_standalone_query_written_from_the_conversation() -> None:
+    groq = FakeGroq({"query": " Kelsey Hightower Kubernetes hakkında başka ne söyledi? "})
+
+    query = await _rewriter(groq).rewrite("Başka ne söyledi?", HISTORY)
+
+    assert query == "Kelsey Hightower Kubernetes hakkında başka ne söyledi?"
+    [prompt] = groq.prompts
+    assert prompt.index("Kubernetes nedir?") < prompt.index("Kim anlattı?")
+    assert "Konuşmacı Kelsey Hightower" in prompt
+    assert prompt.rstrip().endswith("Başka ne söyledi?")
+
+
+@pytest.mark.parametrize(
+    ("content", "status_code"),
+    [("not json", 200), ({"query": ""}, 200), ({"query": 3}, 200), ({"query": "q"}, 429)],
+)
+async def test_the_rewriter_reports_a_reply_it_cannot_use_as_a_generation_error(
+    content: object, status_code: int
+) -> None:
+    with pytest.raises(GenerationError):
+        await _rewriter(FakeGroq(content, status_code=status_code)).rewrite("Why?", HISTORY)
