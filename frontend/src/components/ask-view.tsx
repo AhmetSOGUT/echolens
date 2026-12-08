@@ -4,6 +4,20 @@ import Link from "next/link";
 import { Fragment, useEffect, useState } from "react";
 
 import { CollectionSelect, useCollectionChoice } from "@/components/collections";
+import {
+  ArrowLeftIcon,
+  buttonClass,
+  EmptyState,
+  ErrorMessage,
+  EYEBROW,
+  FileTextIcon,
+  LanguagesIcon,
+  MessageIcon,
+  PlayIcon,
+  SearchIcon,
+  SendIcon,
+  Spinner,
+} from "@/components/ui";
 import { YouTubePlayer, type PlayerPosition } from "@/components/youtube-player";
 import { getConversation, historyOf, setConversation, useConversation } from "@/lib/conversation";
 import {
@@ -16,9 +30,12 @@ import {
   type Collection,
 } from "@/lib/api";
 
-const TIMESTAMP_CLASS = "font-mono text-sky-700 hover:underline dark:text-sky-400";
+/** A Timestamp: a pill that jumps into the recording. */
+const TIMESTAMP_CLASS =
+  "inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-full sm:min-h-8 bg-accent-soft px-2.5 font-mono text-xs font-medium text-accent transition-colors hover:ring-1 hover:ring-accent";
 
-const MARKER_CLASS = "mx-0.5 align-super text-xs font-medium text-sky-700 dark:text-sky-400";
+const MARKER_CLASS =
+  "mx-0.5 inline-flex min-w-5 items-center justify-center rounded bg-accent-soft px-1 align-text-top text-xs leading-5 font-semibold text-accent";
 
 /** Render the answer's [n] markers as links to its `turn`'s Citations. While `streaming`, more
  * text is on its way and the Citations aren't there yet, so the markers aren't links. */
@@ -33,7 +50,7 @@ function AnswerText({
 }) {
   const parts = text.split(/(\[\d+\])/);
   return (
-    <p data-testid="answer" className="leading-7 text-zinc-800 dark:text-zinc-200" aria-busy={streaming}>
+    <p data-testid="answer" className="text-base leading-7 text-fg" aria-busy={streaming}>
       {parts.map((part, i) => {
         const marker = /^\[(\d+)\]$/.exec(part);
         if (!marker) return <Fragment key={i}>{part}</Fragment>;
@@ -45,7 +62,11 @@ function AnswerText({
           );
         }
         return (
-          <a key={i} href={`#citation-${turn}-${marker[1]}`} className={`${MARKER_CLASS} hover:underline`}>
+          <a
+            key={i}
+            href={`#citation-${turn}-${marker[1]}`}
+            className={`${MARKER_CLASS} hover:ring-1 hover:ring-accent`}
+          >
             [{marker[1]}]
           </a>
         );
@@ -53,7 +74,7 @@ function AnswerText({
       {streaming && (
         <span
           aria-hidden
-          className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-zinc-400 align-middle"
+          className="ml-0.5 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-primary align-middle"
         />
       )}
     </p>
@@ -117,24 +138,34 @@ export function AskView() {
     setError(null);
   }
 
+  const empty = turns.length === 0 && pending === null;
+
   return (
-    <div className="w-full space-y-6">
-      <Link href="/" className="text-sm text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100">
-        ← All sources
-      </Link>
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <h1 className="text-3xl font-semibold tracking-tight">Ask the archive</h1>
-        {turns.length > 0 && (
-          <button
-            type="button"
-            onClick={newConversation}
-            disabled={pending !== null}
-            className="rounded-md border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-900"
-          >
-            New conversation
-          </button>
-        )}
+    <div className="flex w-full flex-1 flex-col gap-6">
+      <div className="space-y-3">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1.5 rounded-md text-sm text-fg-muted hover:text-fg"
+        >
+          <ArrowLeftIcon />
+          All sources
+        </Link>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Ask the archive</h1>
+          {turns.length > 0 && (
+            <button
+              type="button"
+              onClick={newConversation}
+              disabled={pending !== null}
+              className={buttonClass("secondary", "sm")}
+            >
+              New conversation
+            </button>
+          )}
+        </div>
       </div>
+
+      {empty && <AskEmptyState />}
 
       {turns.length > 0 && (
         <ol className="space-y-10">
@@ -142,7 +173,10 @@ export function AskView() {
             <li key={i} data-testid="turn" className="space-y-4">
               <QuestionHeading question={turn.question} />
               {turn.answer.rewritten_query && (
-                <p className="text-sm text-zinc-500">Searched for: {turn.answer.rewritten_query}</p>
+                <p className="flex items-center gap-1.5 text-sm text-fg-muted">
+                  <SearchIcon className="size-3.5 shrink-0" />
+                  <span>Searched for: {turn.answer.rewritten_query}</span>
+                </p>
               )}
               <AnswerBlock
                 turn={i + 1}
@@ -158,48 +192,113 @@ export function AskView() {
       {pending !== null && (
         <section aria-live="polite" className="space-y-4">
           <QuestionHeading question={pending} />
-          {streamed && <AnswerText turn={turns.length + 1} text={streamed} streaming />}
+          {streamed ? (
+            <AnswerText turn={turns.length + 1} text={streamed} streaming />
+          ) : (
+            <p className="flex items-center gap-2 text-sm text-fg-muted">
+              <TypingDots />
+              Searching the archive…
+            </p>
+          )}
         </section>
       )}
 
-      {error && <p className="text-red-600">{error}</p>}
+      {error && <ErrorMessage>{error}</ErrorMessage>}
 
-      <form onSubmit={submit} className="flex flex-col gap-3 sm:flex-row">
-        <label htmlFor="question" className="sr-only">
-          Question
-        </label>
-        <input
-          id="question"
-          value={question}
-          onChange={(e) => setQuestion(e.target.value)}
-          placeholder={turns.length ? "Ask a follow-up…" : "What did they say about…?"}
-          maxLength={2000}
-          className="flex-1 rounded-md border border-zinc-300 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-950"
-        />
-        <button
-          type="submit"
-          disabled={pending !== null || !question.trim()}
-          className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
+      {/* The composer stays at the bottom of the screen while the conversation scrolls. */}
+      <div className="sticky bottom-0 mt-auto -mx-4 bg-gradient-to-t from-bg from-70% to-transparent px-4 pt-6 pb-[max(1rem,env(safe-area-inset-bottom))] sm:-mx-6 sm:px-6">
+        <form
+          onSubmit={submit}
+          className="rounded-2xl border border-border-strong bg-surface p-2 shadow-lg transition-colors focus-within:border-ring"
         >
-          {pending !== null ? "Searching…" : "Ask"}
-        </button>
-      </form>
-      {collections.length > 0 && (
-        <CollectionSelect
-          id="ask-collection"
-          label="Search in"
-          noneLabel="The whole archive"
-          collections={collections}
-          value={collection.value}
-          onChange={collection.setValue}
-        />
-      )}
+          <div className="flex items-center gap-2">
+            <label htmlFor="question" className="sr-only">
+              Question
+            </label>
+            <input
+              id="question"
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              placeholder={turns.length ? "Ask a follow-up…" : "What did they say about…?"}
+              maxLength={2000}
+              autoComplete="off"
+              className="min-h-11 min-w-0 flex-1 rounded-lg bg-transparent px-3 text-base text-fg outline-none placeholder:text-fg-muted focus-visible:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={pending !== null || !question.trim()}
+              className={buttonClass("primary")}
+            >
+              {pending !== null ? <Spinner /> : <SendIcon />}
+              {pending !== null ? "Searching…" : "Ask"}
+            </button>
+          </div>
+          {collections.length > 0 && (
+            <div className="mt-2 border-t border-border px-2 pt-2 pb-1">
+              <div className="sm:max-w-xs">
+                <CollectionSelect
+                  id="ask-collection"
+                  label="Search in"
+                  noneLabel="The whole archive"
+                  collections={collections}
+                  value={collection.value}
+                  onChange={collection.setValue}
+                />
+              </div>
+            </div>
+          )}
+        </form>
+      </div>
     </div>
   );
 }
 
+const HINTS = [
+  { icon: LanguagesIcon, text: "Ask in any language: quotes come in the original, with a translation." },
+  { icon: PlayIcon, text: "Every claim cites a Timestamp that starts the recording at that second." },
+  { icon: MessageIcon, text: "Ask follow-ups: the conversation is remembered until you start a new one." },
+];
+
+function AskEmptyState() {
+  return (
+    <EmptyState
+      data-testid="ask-empty"
+      icon={<SearchIcon className="size-5" />}
+      title="Ask anything about your archive"
+    >
+      <ul className="mt-2 space-y-2 text-left">
+        {HINTS.map(({ icon: Icon, text }) => (
+          <li key={text} className="flex gap-2">
+            <Icon className="mt-0.5 size-4 shrink-0 text-accent" />
+            {text}
+          </li>
+        ))}
+      </ul>
+    </EmptyState>
+  );
+}
+
+/** Three pulsing dots: the answer is being worked on. Decorative. */
+function TypingDots() {
+  return (
+    <span aria-hidden className="flex gap-1">
+      {[0, 150, 300].map((delay) => (
+        <span
+          key={delay}
+          className="size-1.5 animate-pulse rounded-full bg-primary"
+          style={{ animationDelay: `${delay}ms` }}
+        />
+      ))}
+    </span>
+  );
+}
+
 function QuestionHeading({ question }: { question: string }) {
-  return <h2 className="text-lg font-medium text-zinc-900 dark:text-zinc-100">{question}</h2>;
+  return (
+    <h2 className="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-base font-medium break-words text-on-primary">
+      {question}
+    </h2>
+  );
 }
 
 /** One turn's answer and its Citations. Citation ids are numbered by `turn`, so the answers
@@ -216,27 +315,28 @@ function AnswerBlock({
   onPlay: (turn: number, citation: Citation, videoId: string) => void;
 }) {
   return (
-    <section className="space-y-6">
+    <section className="space-y-5">
       {answer.found ? (
         <AnswerText turn={turn} text={answer.answer} />
       ) : (
-        <p className="rounded-md bg-zinc-100 px-4 py-3 text-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
-          {answer.answer}
+        <p className="flex gap-2 rounded-xl bg-surface-muted px-4 py-3 text-fg-muted">
+          <SearchIcon className="mt-1 size-4 shrink-0" />
+          <span>{answer.answer}</span>
         </p>
       )}
       {answer.served_by && (
-        <p className="text-xs text-zinc-500">Answered by {describeProvider(answer.served_by)}</p>
+        <p className="text-xs text-fg-muted">Answered by {describeProvider(answer.served_by)}</p>
       )}
       {player && <YouTubePlayer position={player} />}
       {answer.citations.length > 0 && (
         <div className="space-y-3">
-          <h3 className="text-sm font-medium uppercase tracking-wide text-zinc-500">Citations</h3>
+          <h3 className={EYEBROW}>Citations</h3>
           <ol className="space-y-3">
             {answer.citations.map((c) => (
               <li
                 key={c.number}
                 id={`citation-${turn}-${c.number}`}
-                className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800"
+                className="rounded-xl border border-border bg-surface p-4 shadow-sm transition-colors target:border-accent target:ring-1 target:ring-accent"
               >
                 <CitationHeader citation={c} onPlay={(c, videoId) => onPlay(turn, c, videoId)} />
                 <CitationQuote citation={c} />
@@ -249,21 +349,23 @@ function AnswerBlock({
   );
 }
 
-const QUOTE_CLASS =
-  "border-l-2 border-zinc-200 pl-3 text-zinc-700 dark:border-zinc-700 dark:text-zinc-300";
+const QUOTE_CLASS = "border-l-2 border-accent pl-3 leading-7 text-fg";
 
 /** A Citation's quote in the original language and, when the question was asked in another
  * language, its translation, so the user can check one against the other. */
 function CitationQuote({ citation: c }: { citation: Citation }) {
   if (c.translated_quote === null) {
-    return <blockquote className={`mt-2 ${QUOTE_CLASS}`}>{c.quote}</blockquote>;
+    return <blockquote className={`mt-3 ${QUOTE_CLASS}`}>{c.quote}</blockquote>;
   }
   return (
-    <div className="mt-2 space-y-2">
+    <div className="mt-3 space-y-2">
       <blockquote className={QUOTE_CLASS}>{c.quote}</blockquote>
       <div className="pl-3.5">
-        <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">Translation</p>
-        <p className="text-zinc-600 italic dark:text-zinc-400">{c.translated_quote}</p>
+        <p className={`flex items-center gap-1.5 ${EYEBROW}`}>
+          <LanguagesIcon className="size-3.5" />
+          Translation
+        </p>
+        <p className="mt-0.5 leading-7 text-fg-muted italic">{c.translated_quote}</p>
       </div>
     </div>
   );
@@ -282,30 +384,42 @@ function CitationHeader({
   const transcriptHref = timestampHref(c.source_id, c.start_seconds);
   const videoId = c.video_id;
   return (
-    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
-      <span className="font-medium text-sky-700 dark:text-sky-400">[{c.number}]</span>
-      <span className="font-medium text-zinc-900 dark:text-zinc-100">{c.source_title}</span>
-      {c.channel && <span className="text-zinc-500">{c.channel}</span>}
-      {videoId ? (
-        <>
-          <button
-            type="button"
-            onClick={() => onPlay(c, videoId)}
-            aria-label={`Play ${c.source_title} from ${formatTimestamp(c.start_seconds)}`}
-            className={TIMESTAMP_CLASS}
-          >
-            ▶ {span}
-          </button>
-          <Link href={transcriptHref} className="text-zinc-500 hover:underline">
-            transcript
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+      <span className="flex min-w-0 items-baseline gap-2">
+        <span className={MARKER_CLASS}>[{c.number}]</span>
+        <span className="min-w-0">
+          <span className="font-medium break-words text-fg">{c.source_title}</span>
+          {c.channel && <span className="text-fg-muted"> · {c.channel}</span>}
+        </span>
+      </span>
+      <span className="flex flex-wrap items-center gap-2">
+        {videoId ? (
+          <>
+            <button
+              type="button"
+              onClick={() => onPlay(c, videoId)}
+              aria-label={`Play ${c.source_title} from ${formatTimestamp(c.start_seconds)}`}
+              className={TIMESTAMP_CLASS}
+            >
+              <PlayIcon className="size-3" />
+              {span}
+            </button>
+            <Link
+              href={transcriptHref}
+              className="inline-flex min-h-10 items-center gap-1 rounded-md px-1 text-xs sm:min-h-8 text-fg-muted hover:text-fg hover:underline"
+            >
+              <FileTextIcon className="size-3.5" />
+              Transcript
+            </Link>
+          </>
+        ) : (
+          <Link href={transcriptHref} className={TIMESTAMP_CLASS}>
+            <FileTextIcon className="size-3.5" />
+            {span}
           </Link>
-        </>
-      ) : (
-        <Link href={transcriptHref} className={TIMESTAMP_CLASS}>
-          {span}
-        </Link>
-      )}
-      <span className="text-zinc-400">score {c.score.toFixed(2)}</span>
+        )}
+        <span className="text-xs text-fg-muted">score {c.score.toFixed(2)}</span>
+      </span>
     </div>
   );
 }

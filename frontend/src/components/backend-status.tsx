@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { Panel, Spinner } from "@/components/ui";
 import { API_URL } from "@/lib/api";
 
 const POLL_INTERVAL_MS = 5000;
@@ -49,25 +50,33 @@ export function BackendStatus() {
   }, []);
 
   return (
-    <section
-      aria-live="polite"
-      className="w-full rounded-xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-950"
-    >
-      <h2 className="text-sm font-medium uppercase tracking-wide text-zinc-500">System status</h2>
+    <Panel title="System status" aria-live="polite">
       <StatusBody state={state} />
-    </section>
+    </Panel>
   );
+}
+
+/** A colored dot beside a status. Decorative: the status is said in text. */
+function Dot({ tone }: { tone: "ok" | "warn" | "bad" | "idle" }) {
+  const color = { ok: "bg-success", warn: "bg-warning", bad: "bg-danger", idle: "bg-fg-muted" }[tone];
+  return <span aria-hidden className={`inline-block size-2 shrink-0 rounded-full ${color}`} />;
 }
 
 function StatusBody({ state }: { state: State }) {
   if (state.kind === "loading") {
-    return <p className="mt-3 text-zinc-500">Checking backend…</p>;
+    return (
+      <p className="mt-3 flex items-center gap-2 text-sm text-fg-muted">
+        <Spinner />
+        Checking backend…
+      </p>
+    );
   }
 
   if (state.kind === "unreachable") {
     return (
-      <p className="mt-3 font-medium text-red-600" data-testid="backend-status">
-        Backend unreachable at {API_URL}
+      <p className="mt-3 flex items-center gap-2 text-sm font-medium text-danger">
+        <Dot tone="bad" />
+        <span data-testid="backend-status">Backend unreachable at {API_URL}</span>
       </p>
     );
   }
@@ -77,17 +86,20 @@ function StatusBody({ state }: { state: State }) {
 
   return (
     <>
-      <p
-        className={`mt-3 text-lg font-semibold ${ready ? "text-emerald-600" : "text-amber-600"}`}
-        data-testid="backend-status"
-      >
-        {ready ? "Backend connected and ready" : "Backend connected, dependencies not ready"}
+      <p className={`mt-3 flex items-center gap-2 text-sm font-medium ${ready ? "text-success" : "text-warning"}`}>
+        <Dot tone={ready ? "ok" : "warn"} />
+        <span data-testid="backend-status">
+          {ready ? "Backend connected and ready" : "Backend connected, dependencies not ready"}
+        </span>
       </p>
-      <ul className="mt-4 space-y-2">
+      <ul className="mt-3 space-y-1.5">
         {Object.entries(readiness.checks).map(([name, result]) => (
-          <li key={name} className="flex items-center justify-between text-sm">
-            <span className="text-zinc-700 dark:text-zinc-300">{CHECK_LABELS[name] ?? name}</span>
-            <span className={result === "ok" ? "text-emerald-600" : "text-red-600"}>{result}</span>
+          <li key={name} className="flex items-center justify-between gap-3 text-sm">
+            <span className="text-fg-muted">{CHECK_LABELS[name] ?? name}</span>
+            <span className={`flex items-center gap-1.5 ${result === "ok" ? "text-success" : "text-danger"}`}>
+              <Dot tone={result === "ok" ? "ok" : "bad"} />
+              {result}
+            </span>
           </li>
         ))}
       </ul>

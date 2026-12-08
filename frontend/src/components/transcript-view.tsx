@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { ArrowLeftIcon, EmptyState, ErrorMessage, FileTextIcon, Skeleton } from "@/components/ui";
 import { api, formatTimestamp, segmentAnchor, type Source, type Transcript } from "@/lib/api";
 
 type State =
@@ -39,36 +40,61 @@ export function TranscriptView({ sourceId }: { sourceId: string }) {
 
   return (
     <div className="w-full space-y-6">
-      <Link href="/" className="text-sm text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100">
-        ← All sources
+      <Link href="/" className="inline-flex items-center gap-1.5 rounded-md text-sm text-fg-muted hover:text-fg">
+        <ArrowLeftIcon />
+        All sources
       </Link>
-      {state.kind === "loading" && <p className="text-zinc-500">Loading transcript…</p>}
-      {state.kind === "error" && <p className="text-red-600">{state.message}</p>}
+      {state.kind === "loading" && <TranscriptSkeleton />}
+      {state.kind === "error" && <ErrorMessage>{state.message}</ErrorMessage>}
       {state.kind === "loaded" && (
         <>
           <header className="space-y-1">
-            <h1 className="text-3xl font-semibold tracking-tight">{state.source.title}</h1>
-            <p className="text-sm text-zinc-500">
+            <h1 className="text-2xl font-semibold tracking-tight text-balance break-words sm:text-3xl">
+              {state.source.title}
+            </h1>
+            <p className="text-sm text-fg-muted">
               {state.transcript.segments.length} segments
               {state.transcript.language && ` · language: ${state.transcript.language}`}
             </p>
           </header>
-          <ol className="space-y-3">
-            {state.transcript.segments.map((segment, i) => (
-              <li
-                key={i}
-                id={segmentAnchor(segment.start_seconds)}
-                className="-mx-3 flex gap-4 rounded-md px-3 py-1 target:bg-amber-100 dark:target:bg-amber-950"
-              >
-                <span className="w-32 shrink-0 pt-0.5 text-right font-mono text-sm text-sky-700 dark:text-sky-400">
-                  {formatTimestamp(segment.start_seconds)}–{formatTimestamp(segment.end_seconds)}
-                </span>
-                <p className="leading-7 text-zinc-800 dark:text-zinc-200">{segment.text}</p>
-              </li>
-            ))}
-          </ol>
+          {state.transcript.segments.length === 0 ? (
+            <EmptyState icon={<FileTextIcon className="size-5" />} title="Nothing was said">
+              The transcript has no speech in it.
+            </EmptyState>
+          ) : (
+            <ol className="rounded-2xl border border-border bg-surface p-2 shadow-sm sm:p-3">
+              {state.transcript.segments.map((segment, i) => (
+                <li
+                  key={i}
+                  id={segmentAnchor(segment.start_seconds)}
+                  className="flex flex-col gap-1 rounded-lg px-3 py-2 target:bg-highlight sm:flex-row sm:gap-4"
+                >
+                  <span className="shrink-0 pt-0.5 font-mono text-xs text-accent sm:w-28 sm:text-right sm:text-sm">
+                    {formatTimestamp(segment.start_seconds)}–{formatTimestamp(segment.end_seconds)}
+                  </span>
+                  <p className="leading-7 text-fg">{segment.text}</p>
+                </li>
+              ))}
+            </ol>
+          )}
         </>
       )}
+    </div>
+  );
+}
+
+function TranscriptSkeleton() {
+  return (
+    <div className="space-y-4" aria-busy="true">
+      <p className="sr-only">Loading transcript…</p>
+      <Skeleton className="h-8 w-2/3" />
+      <Skeleton className="h-4 w-40" />
+      {[0, 1, 2, 3, 4].map((i) => (
+        <div key={i} className="flex gap-4">
+          <Skeleton className="h-4 w-20 shrink-0" />
+          <Skeleton className="h-4 flex-1" />
+        </div>
+      ))}
     </div>
   );
 }

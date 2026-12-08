@@ -5,6 +5,7 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+import anyio.to_thread
 from qdrant_client import AsyncQdrantClient, models
 
 from echolens import lexical
@@ -35,6 +36,13 @@ class ChunkIndex:
         # doesn't, until `echolens reindex` rebuilds it. Only True is remembered: a rebuilt
         # collection gains them while this runs.
         self._sparse_known = False
+
+    @classmethod
+    async def open(cls, *, url: str, collection: str) -> "ChunkIndex":
+        """A ChunkIndex built in a thread, for code already serving requests or jobs: building
+        its Qdrant client blocks for a few hundred milliseconds (its HTTP clients load TLS
+        certificates), which would stall the event loop meanwhile."""
+        return await anyio.to_thread.run_sync(lambda: cls(url=url, collection=collection))
 
     async def replace_source(
         self, source_id: uuid.UUID, chunks: Sequence[Chunk], vectors: Sequence[Sequence[float]]
