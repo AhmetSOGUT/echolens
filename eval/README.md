@@ -74,8 +74,13 @@ uv run echolens eval retrieval --golden ../eval/seed/golden.json --top-k 8 --rec
 # The full evaluation: answers judged by an LLM for faithfulness and relevance, and timed.
 uv run echolens eval answers --golden ../eval/seed/golden.json --out answers.json
 
-# Draft candidate questions (here 5 per Source, in Turkish) for a human to review.
-uv run echolens eval draft --corpus ../eval/seed/corpus.json --per-source 5 --language tr --out candidates.json
+# Draft candidate questions (here 5 per Source, in Turkish) for a human to review, and
+# follow-ups (here 1 per Source), each with the turn before it and its standalone form.
+uv run echolens eval draft --corpus ../eval/seed/corpus.json --per-source 5 --follow-ups 1 --language tr --out candidates.json
+
+# A corpus file from the archive's ready Sources (keyed by YouTube video id), to draft a
+# golden set over what a deployment holds, such as the demo corpus.
+uv run echolens eval corpus --out ../eval/demo/corpus.json
 
 # Compare saved reports, e.g. across retrieval configurations, as a Markdown table. A
 # configuration is the embedder (ECHOLENS_EMBEDDER), --retrieval (dense or hybrid),
@@ -112,6 +117,21 @@ docker compose run --rm -v "$PWD/eval:/eval" worker echolens eval retrieval \
   --golden /eval/seed/golden.json --top-k 8 --min-score 0 --retrieval hybrid --reranker local \
   --out /eval/results/bge-m3-hybrid-reranked.json
 ```
+
+## The demo corpus
+
+The public demo's golden set (#20) is built over its archive:
+
+1. Ingest the demo's Creative Commons recordings with `ECHOLENS_LICENSE_POLICY=cc-only`, so
+   a video whose license isn't Creative Commons is refused. Each Source keeps its channel,
+   license and link, which the demo shows as attribution.
+2. `echolens eval corpus --out ../eval/demo/corpus.json`, then `echolens eval draft` over it
+   (about 4 questions and 1 follow-up per Source, in Turkish) into `eval/demo/golden.json`.
+3. The maintainer reviews every draft: fixes or deletes it, and sets `"reviewed": true`.
+4. `eval retrieval` per configuration and `eval compare` make the README table; the CI gate's
+   thresholds are set a little below the gate configuration's result.
+5. `echolens archive export demo.jsonl.gz` writes the pre-built archive the demo deployment
+   imports (`echolens archive import`; see [ADR 0008](../docs/adr/0008-archive-bundles.md)).
 
 ## CI
 

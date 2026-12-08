@@ -2,6 +2,7 @@
 
 echolens eval retrieval   Recall@k and MRR on a golden set; with thresholds, a CI gate
 echolens eval answers     the full local evaluation: faithfulness, relevance, latency
+echolens eval corpus      write the archive's ready Sources as a corpus file
 echolens eval draft       draft candidate questions over a corpus, for human review
 echolens eval compare     a Markdown table comparing saved reports
 """
@@ -11,16 +12,19 @@ import os
 import re
 from pathlib import Path
 
+from echolens import db
 from echolens.chunk_index import ChunkIndex
 from echolens.config import Settings
-from echolens.embedders import build_embedder
+from echolens.embedders import build_embedder, embedding_model_name
 from echolens.embedding import EmbeddingError
 from echolens.evaluation.answers import evaluate_answers
+from echolens.evaluation.archive_corpus import corpus_from_archive
 from echolens.evaluation.drafting import ChatQuestionDrafter, draft_questions
 from echolens.evaluation.golden import (
     GoldenSetError,
     load_corpus,
     load_golden_set,
+    save_corpus,
     save_golden_set,
 )
 from echolens.evaluation.judging import ChatAnswerJudge
@@ -55,11 +59,19 @@ def add_commands(commands: "argparse._SubParsersAction[argparse.ArgumentParser]"
     answers = kinds.add_parser("answers", help="faithfulness, relevance and latency")
     _golden_and_retrieval_options(answers)
 
+    corpus = kinds.add_parser(
+        "corpus", help="write the archive's ready Sources as a corpus file, to draft over"
+    )
+    corpus.add_argument("--out", type=Path, required=True, help="the corpus file to write")
+
     draft = kinds.add_parser("draft", help="draft candidate questions for human review")
     draft.add_argument("--corpus", type=Path, required=True, help="the corpus file")
     draft.add_argument("--out", type=Path, required=True, help="the candidates file to write")
     draft.add_argument("--language", default="tr", help="the questions' language (default tr)")
     draft.add_argument("--per-source", type=int, default=5, help="questions per Source")
+    draft.add_argument(
+        "--follow-ups", type=int, default=0, help="follow-up questions per Source (default 0)"
+    )
 
     compare = kinds.add_parser("compare", help="compare saved reports as a Markdown table")
     compare.add_argument("reports", type=Path, nargs="+")
@@ -89,6 +101,8 @@ async def run(args: argparse.Namespace, settings: Settings) -> int:
         if args.eval_command == "compare":
             print(comparison_table([load_report(p) for p in args.reports]), end="")
             return 0
+        if args.eval_command == "corpus":
+            return await _corpus(args, settings)
         if args.eval_command == "draft":
             return await _draft(args, settings)
         return await _evaluate(args, settings)
@@ -113,7 +127,7 @@ async def _evaluate(args: argparse.Namespace, settings: Settings) -> int:
     )
     reranked = ", reranked" if settings.reranker != "none" else ""
     label = args.label or (
-        f"{_embedding_model(settings)}, {settings.retrieval}{reranked}, top {top_k}"
+        f"{embedding_model_name(settings)}, {settings.retrieval}{reranked}, top {top_k}"
     )
     embedder = build_embedder(settings)
     # Its own collection per embedding model: evaluating never touches the archive's index.
@@ -163,12 +177,24 @@ async def _evaluate(args: argparse.Namespace, settings: Settings) -> int:
         await index.close()
 
 
+async def _corpus(args: argparse.Namespace, settings: Settings) -> int:
+    pool = await db.create_pool(settings.database_url)
+    try:
+        corpus = await corpus_from_archive(pool)
+    finally:
+        await pool.close()
+    save_corpus(corpus, args.out)
+    print(f"Wrote {len(corpus.sources)} Sources into {args.out}.")
+    return 0
+
+
 async def _draft(args: argparse.Namespace, settings: Settings) -> int:
     corpus = load_corpus(args.corpus)
     drafted = await draft_questions(
         corpus,
         drafters=[ChatQuestionDrafter(c) for c in chat_clients(settings)],
         per_source=args.per_source,
+        follow_ups_per_source=args.follow_ups,
         language=args.language,
         corpus_path=_relative_to(args.corpus, args.out.parent),
     )
@@ -194,12 +220,6 @@ def _in_repository(path: Path) -> Path:
     return path if path.exists() or not (Path("..") / path).exists() else Path("..") / path
 
 
-def _embedding_model(settings: Settings) -> str:
-    if settings.embedder == "gemini":
-        return settings.gemini_embedding_model
-    return settings.embedding_model
-
-
 def _eval_collection(settings: Settings) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "_", _embedding_model(settings).lower()).strip("_")
+    slug = re.sub(r"[^a-z0-9]+", "_", embedding_model_name(settings).lower()).strip("_")
     return f"echolens_eval_{slug}"

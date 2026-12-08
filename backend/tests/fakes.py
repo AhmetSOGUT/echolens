@@ -11,6 +11,7 @@ from typing import ClassVar
 
 import anyio
 
+from echolens.evaluation.drafting import FollowUpDraft
 from echolens.evaluation.judging import Judgement
 from echolens.generation import NO_ANSWER, TRANSLATIONS, CitableChunk
 from echolens.providers import ServedBy
@@ -314,3 +315,12 @@ class FakeDrafter:
 
     async def draft(self, passage: str, language: str) -> str:
         return f"[{language}] What about {' '.join(passage.split()[:3])}?"
+
+    async def draft_follow_up(self, passage: str, language: str) -> FollowUpDraft:
+        words = " ".join(passage.split()[:3])
+        return FollowUpDraft(
+            first_question=f"[{language}] Tell me about {words}",
+            first_answer=f"[{language}] It says {words}.",
+            follow_up=f"[{language}] And what else about it?",
+            standalone=f"[{language}] What else about {words}?",
+        )

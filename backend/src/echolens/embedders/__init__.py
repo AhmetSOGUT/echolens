@@ -19,3 +19,10 @@ def build_embedder(settings: Settings) -> Embedder:
     from echolens.embedders.fastembed import FastEmbedEmbedder
 
     return FastEmbedEmbedder(model=settings.embedding_model, cache_dir=settings.model_cache_dir)
+
+
+def embedding_model_name(settings: Settings) -> str:
+    """The configured embedding model: what an index's vectors are tied to."""
+    if settings.embedder == "gemini":
+        return settings.gemini_embedding_model
+    return settings.embedding_model

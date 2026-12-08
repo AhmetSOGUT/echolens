@@ -4,6 +4,8 @@ echolens setup             detect the hardware, choose a Hardware Profile, write
 echolens download-models   download the configured local models (e.g. inside Docker)
 echolens reindex           rebuild the search index from the stored transcripts
 echolens eval ...          evaluate retrieval and answers on a golden set (see --help)
+echolens archive export    write the archive (transcripts and index) to a bundle file
+echolens archive import    load a bundle into a new deployment's empty archive
 """
 
 import argparse
@@ -12,9 +14,10 @@ import sys
 from pathlib import Path
 
 from echolens import db
+from echolens.archive import ArchiveImportError, export_archive, import_archive
 from echolens.chunk_index import ChunkIndex
 from echolens.config import Settings
-from echolens.embedders import build_embedder
+from echolens.embedders import build_embedder, embedding_model_name
 from echolens.embedding import EmbeddingError
 from echolens.evaluation import commands as evaluation
 from echolens.hardware import detect_hardware
@@ -56,6 +59,26 @@ async def _reindex(settings: Settings, console: TerminalConsole) -> int:
     return 0
 
 
+async def _archive(settings: Settings, console: TerminalConsole, command: str, path: Path) -> int:
+    pool = await db.create_pool(settings.database_url)
+    index = ChunkIndex(url=settings.qdrant_url, collection=settings.qdrant_collection)
+    model = embedding_model_name(settings)
+    try:
+        if command == "export":
+            count = await export_archive(pool, index, embedding_model=model, path=path)
+            console.say(f"Exported {count} Sources into {path}.")
+        else:
+            count = await import_archive(pool, index, embedding_model=model, path=path)
+            console.say(f"Imported {count} Sources from {path}.")
+    except ArchiveImportError as exc:
+        console.say(f"Import failed: {exc}")
+        return 1
+    finally:
+        await index.close()
+        await pool.close()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="echolens")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -72,6 +95,17 @@ def main(argv: list[str] | None = None) -> int:
         "embedding models, or to enable hybrid search on an older index)",
     )
     evaluation.add_commands(commands)
+    archive = commands.add_parser(
+        "archive", help="move the archive between deployments as a bundle file"
+    )
+    archive_commands = archive.add_subparsers(dest="archive_command", required=True)
+    for name, summary in (
+        ("export", "write the ready Sources, Collections and index to a bundle"),
+        ("import", "load a bundle into this deployment's empty archive, embedding nothing"),
+    ):
+        archive_commands.add_parser(name, help=summary).add_argument(
+            "bundle", type=Path, help="the bundle file (.jsonl.gz)"
+        )
     args = parser.parse_args(argv)
 
     console = TerminalConsole()
@@ -96,6 +130,8 @@ def main(argv: list[str] | None = None) -> int:
         settings = Settings()
         if args.command == "eval":
             return asyncio.run(evaluation.run(args, settings))
+        if args.command == "archive":
+            return asyncio.run(_archive(settings, console, args.archive_command, args.bundle))
         if args.command == "reindex":
             return asyncio.run(_reindex(settings, console))
         arrived = download_models(settings, console, LocalModelDownloader(settings))
