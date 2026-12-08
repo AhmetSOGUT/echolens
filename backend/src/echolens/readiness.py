@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 
+import anyio.to_thread
 import asyncpg
 from qdrant_client import AsyncQdrantClient
 from redis.asyncio import Redis
@@ -21,8 +22,11 @@ async def _check_database(settings: Settings) -> None:
 
 
 async def _check_vector_store(settings: Settings) -> None:
-    client = AsyncQdrantClient(
-        url=settings.qdrant_url, timeout=max(1, round(settings.dependency_timeout_seconds))
+    # Built in a thread: building a client blocks for a few hundred milliseconds (its HTTP
+    # clients load TLS certificates), which would stall every other request meanwhile.
+    timeout = max(1, round(settings.dependency_timeout_seconds))
+    client = await anyio.to_thread.run_sync(
+        lambda: AsyncQdrantClient(url=settings.qdrant_url, timeout=timeout)
     )
     try:
         await client.get_collections()

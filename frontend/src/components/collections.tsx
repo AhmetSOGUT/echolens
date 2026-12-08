@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { errorMessage, SMALL_BUTTON } from "@/components/ui";
+import { button, ErrorMessage, errorMessage, FIELD, FolderIcon, Panel, PlusIcon } from "@/components/ui";
 import { api, type Collection } from "@/lib/api";
 
 /** The Collection picked in a CollectionSelect: `chosen` is its id, or undefined when none
@@ -31,14 +31,14 @@ export function CollectionSelect({
 }) {
   return (
     <div className="flex items-center gap-2 text-sm">
-      <label htmlFor={id} className="text-zinc-500">
+      <label htmlFor={id} className="shrink-0 text-fg-muted">
         {label}
       </label>
       <select
         id={id}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="rounded-md border border-zinc-300 bg-white px-2 py-1 dark:border-zinc-700 dark:bg-zinc-950"
+        className={`${FIELD} cursor-pointer`}
       >
         <option value="">{noneLabel}</option>
         {collections.map((c) => (
@@ -80,9 +80,9 @@ export function CollectionsPanel({
   }
 
   return (
-    <section className="w-full rounded-xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-950">
-      <h2 className="text-sm font-medium uppercase tracking-wide text-zinc-500">Collections</h2>
-      <form onSubmit={create} className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
+    <Panel title="Collections">
+      <p className="mt-1 text-sm text-fg-muted">Group Sources to ask about just them.</p>
+      <form onSubmit={create} className="mt-3 flex gap-2">
         <label htmlFor="collection-name" className="sr-only">
           New Collection name
         </label>
@@ -90,27 +90,24 @@ export function CollectionsPanel({
           id="collection-name"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="New Collection, e.g. AI Podcasts"
+          placeholder="e.g. AI Podcasts"
           maxLength={200}
-          className="flex-1 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
+          className={`${FIELD} min-w-0 flex-1`}
         />
-        <button
-          type="submit"
-          disabled={creating || !name.trim()}
-          className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
-        >
+        <button type="submit" disabled={creating || !name.trim()} className={button("secondary")}>
+          <PlusIcon />
           {creating ? "Creating…" : "Create"}
         </button>
       </form>
-      {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+      {error && <ErrorMessage className="mt-3">{error}</ErrorMessage>}
       {collections.length > 0 && (
-        <ul className="mt-3 divide-y divide-zinc-100 dark:divide-zinc-900">
+        <ul className="mt-3 divide-y divide-border">
           {collections.map((c) => (
             <CollectionRow key={c.id} collection={c} onChanged={onChanged} />
           ))}
         </ul>
       )}
-    </section>
+    </Panel>
   );
 }
 
@@ -149,9 +146,9 @@ function CollectionRow({ collection, onChanged }: { collection: Collection; onCh
   }
 
   return (
-    <li className="py-3">
+    <li className="py-2.5">
       {renaming ? (
-        <form onSubmit={rename} className="flex items-center gap-2">
+        <form onSubmit={rename} className="flex flex-wrap items-center gap-2">
           <label htmlFor={`rename-${collection.id}`} className="sr-only">
             New name for {collection.name}
           </label>
@@ -161,9 +158,9 @@ function CollectionRow({ collection, onChanged }: { collection: Collection; onCh
             onChange={(e) => setName(e.target.value)}
             maxLength={200}
             autoFocus
-            className="flex-1 rounded-md border border-zinc-300 bg-white px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-950"
+            className={`${FIELD} min-w-0 flex-1 basis-40`}
           />
-          <button type="submit" disabled={busy || !name.trim()} className={SMALL_BUTTON}>
+          <button type="submit" disabled={busy || !name.trim()} className={button("primary", "sm")}>
             Save
           </button>
           <button
@@ -173,21 +170,24 @@ function CollectionRow({ collection, onChanged }: { collection: Collection; onCh
               setName(collection.name);
               setError(null);
             }}
-            className={SMALL_BUTTON}
+            className={button("ghost", "sm")}
           >
             Cancel
           </button>
         </form>
       ) : (
-        <div className="flex items-center justify-between gap-4">
-          <span className="font-medium text-zinc-900 dark:text-zinc-100">
-            {collection.name}{" "}
-            <span className="text-sm font-normal text-zinc-500">
-              · {collection.source_count} source{collection.source_count === 1 ? "" : "s"}
+        <div className="flex items-center justify-between gap-3">
+          <span className="flex min-w-0 items-center gap-2">
+            <FolderIcon className="size-4 shrink-0 text-fg-muted" />
+            <span className="min-w-0">
+              <span className="block truncate font-medium text-fg">{collection.name}</span>
+              <span className="block text-xs text-fg-muted">
+                {collection.source_count} source{collection.source_count === 1 ? "" : "s"}
+              </span>
             </span>
           </span>
-          <div className="flex shrink-0 gap-2">
-            <button type="button" onClick={() => setRenaming(true)} className={SMALL_BUTTON}>
+          <div className="flex shrink-0 gap-1">
+            <button type="button" onClick={() => setRenaming(true)} className={button("ghost", "sm")}>
               Rename
             </button>
             <button
@@ -195,14 +195,14 @@ function CollectionRow({ collection, onChanged }: { collection: Collection; onCh
               onClick={remove}
               disabled={busy}
               aria-label={`Delete the Collection ${collection.name}`}
-              className={SMALL_BUTTON}
+              className={button("ghost", "sm")}
             >
               Delete
             </button>
           </div>
         </div>
       )}
-      {error && <p className="mt-1 text-sm text-red-600">{error}</p>}
+      {error && <ErrorMessage className="mt-2">{error}</ErrorMessage>}
     </li>
   );
 }

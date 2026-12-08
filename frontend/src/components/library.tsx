@@ -4,23 +4,68 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { CollectionSelect, CollectionsPanel, useCollectionChoice } from "@/components/collections";
-import { errorMessage, SMALL_BUTTON } from "@/components/ui";
+import {
+  AlertIcon,
+  button,
+  CheckIcon,
+  EmptyState,
+  ErrorMessage,
+  errorMessage,
+  EYEBROW,
+  FIELD,
+  FileTextIcon,
+  LibraryIcon,
+  LinkIcon,
+  PANEL,
+  Panel,
+  Skeleton,
+  Spinner,
+  UploadIcon,
+  XIcon,
+} from "@/components/ui";
 import { api, IN_PROGRESS, isPlaylistUrl, type Collection, type JobStatus, type Source } from "@/lib/api";
 
 const POLL_INTERVAL_MS = 2000;
 
+const IN_PROGRESS_BADGE = "bg-info-soft text-info";
+
 const STATUS_STYLES: Record<JobStatus, string> = {
-  queued: "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300",
-  downloading: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
-  transcribing: "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300",
-  indexing: "bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300",
-  ready: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
-  failed: "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300",
+  queued: "bg-surface-muted text-fg-muted",
+  downloading: IN_PROGRESS_BADGE,
+  transcribing: IN_PROGRESS_BADGE,
+  indexing: IN_PROGRESS_BADGE,
+  ready: "bg-success-soft text-success",
+  failed: "bg-danger-soft text-danger",
 };
+
+/** A Source's ingestion status: its word, and an icon that says whether it is still going. */
+function StatusBadge({ status }: { status: JobStatus }) {
+  const icon =
+    status === "ready" ? (
+      <CheckIcon className="size-3.5" />
+    ) : status === "failed" ? (
+      <AlertIcon className="size-3.5" />
+    ) : status === "queued" ? (
+      <span aria-hidden className="size-1.5 rounded-full bg-current" />
+    ) : (
+      <Spinner className="size-3.5" />
+    );
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium capitalize ${STATUS_STYLES[status]}`}
+      data-testid="source-status"
+    >
+      {icon}
+      {status}
+    </span>
+  );
+}
 
 const isInProgress = (s: Source) => IN_PROGRESS.has(s.status);
 
-export function Library() {
+/** The library: forms that add to it and its Collections on one side, its Sources on the
+ * other. `aside` goes under the forms. */
+export function Library({ aside }: { aside?: React.ReactNode }) {
   const [sources, setSources] = useState<Source[] | null>(null);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -55,78 +100,139 @@ export function Library() {
   }, [refreshes, keepPolling, refresh]);
 
   return (
-    <div className="w-full space-y-6">
-      <CollectionsPanel collections={collections} onChanged={refresh} />
-      <YouTubeForm collections={collections} onAdded={refresh} />
-      <UploadForm collections={collections} onUploaded={refresh} />
-      <section className="w-full rounded-xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-950">
-        <h2 className="text-sm font-medium uppercase tracking-wide text-zinc-500">Sources</h2>
-        {loadError && <p className="mt-3 text-red-600">{loadError}</p>}
-        {sources?.length === 0 && (
-          <p className="mt-3 text-zinc-500">
-            No sources yet. Add a YouTube video or upload an audio or video file.
-          </p>
+    // On a wide screen the forms and `aside` share the left column and the Sources fill the
+    // right; on a narrow one the Sources come between them, before the system status.
+    <div className="grid items-start gap-6 lg:grid-cols-[22rem_minmax(0,1fr)]">
+      <div className="space-y-6">
+        <YouTubeForm collections={collections} onAdded={refresh} />
+        <UploadForm collections={collections} onUploaded={refresh} />
+        <CollectionsPanel collections={collections} onChanged={refresh} />
+      </div>
+      <Panel
+        title="Sources"
+        className="lg:row-span-2"
+        action={
+          sources && sources.length > 0 ? (
+            <span className="text-sm text-fg-muted">
+              {sources.length} {sources.length === 1 ? "recording" : "recordings"}
+            </span>
+          ) : null
+        }
+      >
+        {loadError && (
+          <ErrorMessage className="mt-3">
+            {loadError} · retrying…
+          </ErrorMessage>
         )}
-        <ul className="mt-3 divide-y divide-zinc-100 dark:divide-zinc-900" aria-live="polite">
+        {sources === null && !loadError && <SourcesSkeleton />}
+        {sources?.length === 0 && (
+          <div className="mt-4">
+            <EmptyState icon={<LibraryIcon className="size-5" />} title="No sources yet">
+              Add a YouTube video or playlist, or upload an audio or video file. Each one is
+              transcribed and indexed so you can ask about it.
+            </EmptyState>
+          </div>
+        )}
+        <ul className="mt-2 divide-y divide-border" aria-live="polite">
           {sources?.map((source) => (
-            <li key={source.id} className="flex items-start justify-between gap-4 py-3">
-              <div className="min-w-0">
-                {source.status === "ready" ? (
-                  <Link
-                    href={`/sources/${source.id}`}
-                    className="font-medium text-zinc-900 underline-offset-4 hover:underline dark:text-zinc-100"
-                  >
-                    {source.title}
-                  </Link>
-                ) : (
-                  <span className="font-medium text-zinc-900 dark:text-zinc-100">{source.title}</span>
-                )}
-                {source.video && (
-                  <p className="mt-0.5 text-sm text-zinc-500">
-                    YouTube · {source.video.channel} ·{" "}
-                    <a
-                      href={source.video.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="underline-offset-4 hover:underline"
-                    >
-                      watch
-                    </a>
-                  </p>
-                )}
-                {(source.hosts.length > 0 || source.guests.length > 0) && (
-                  <p className="mt-0.5 text-sm text-zinc-500">
-                    {[
-                      source.hosts.length > 0 && `Host: ${source.hosts.join(", ")}`,
-                      source.guests.length > 0 && `Guests: ${source.guests.join(", ")}`,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </p>
-                )}
-                {source.video?.license_warning && source.status !== "failed" && (
-                  <p className="mt-1 text-sm text-amber-700 dark:text-amber-500" role="note">
-                    {source.video.license_warning}
-                  </p>
-                )}
-                {source.error && <p className="mt-1 text-sm text-red-600">{source.error}</p>}
-                <SourceCollections source={source} collections={collections} onRemoved={refresh} />
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {source.status === "failed" && <RetryButton source={source} onRetried={refresh} />}
-                <DeleteSourceButton source={source} onDeleted={refresh} />
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_STYLES[source.status]}`}
-                  data-testid="source-status"
-                >
-                  {source.status}
-                </span>
-              </div>
-            </li>
+            <SourceRow key={source.id} source={source} collections={collections} onChanged={refresh} />
           ))}
         </ul>
-      </section>
+      </Panel>
+      {aside && <div className="lg:col-start-1">{aside}</div>}
     </div>
+  );
+}
+
+function SourcesSkeleton() {
+  return (
+    <div className="mt-4 space-y-5" aria-busy="true">
+      <p className="sr-only">Loading sources…</p>
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="flex items-start gap-3">
+          <Skeleton className="size-10 shrink-0 rounded-lg" />
+          <div className="flex-1 space-y-2">
+            <Skeleton className="h-4 w-2/3" />
+            <Skeleton className="h-3 w-1/3" />
+          </div>
+          <Skeleton className="h-6 w-16 rounded-full" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SourceRow({
+  source,
+  collections,
+  onChanged,
+}: {
+  source: Source;
+  collections: Collection[];
+  onChanged: () => void;
+}) {
+  const KindIcon = source.kind === "youtube" ? LibraryIcon : FileTextIcon;
+  return (
+    <li className="flex flex-col gap-3 py-4 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+      <div className="flex min-w-0 gap-3">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-surface-muted text-fg-muted">
+          <KindIcon className="size-5" />
+        </span>
+        <div className="min-w-0">
+          {source.status === "ready" ? (
+            <Link
+              href={`/sources/${source.id}`}
+              className="font-medium break-words text-fg underline-offset-4 hover:underline"
+            >
+              {source.title}
+            </Link>
+          ) : (
+            <span className="font-medium break-words text-fg">{source.title}</span>
+          )}
+          <p className="mt-0.5 text-sm text-fg-muted">
+            {source.video ? (
+              <>
+                YouTube · {source.video.channel} ·{" "}
+                <a
+                  href={source.video.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline underline-offset-4 hover:text-fg"
+                >
+                  watch<span className="sr-only"> on YouTube (opens in a new tab)</span>
+                </a>
+              </>
+            ) : source.kind === "youtube" ? (
+              "YouTube"
+            ) : (
+              "Uploaded recording"
+            )}
+          </p>
+          {(source.hosts.length > 0 || source.guests.length > 0) && (
+            <p className="mt-0.5 text-sm text-fg-muted">
+              {[
+                source.hosts.length > 0 && `Host: ${source.hosts.join(", ")}`,
+                source.guests.length > 0 && `Guests: ${source.guests.join(", ")}`,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          )}
+          {source.video?.license_warning && source.status !== "failed" && (
+            <p className="mt-2 rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning" role="note">
+              {source.video.license_warning}
+            </p>
+          )}
+          {source.error && <p className="mt-2 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{source.error}</p>}
+          <SourceCollections source={source} collections={collections} onRemoved={onChanged} />
+        </div>
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-2 pl-13 sm:flex-nowrap sm:pl-0">
+        <StatusBadge status={source.status} />
+        {source.status === "failed" && <RetryButton source={source} onRetried={onChanged} />}
+        <DeleteSourceButton source={source} onDeleted={onChanged} />
+      </div>
+    </li>
   );
 }
 
@@ -149,13 +255,13 @@ function RetryButton({ source, onRetried }: { source: Source; onRetried: () => v
 
   return (
     <>
-      {error && <span className="text-xs text-red-600">{error}</span>}
+      {error && <span role="alert" className="text-xs text-danger">{error}</span>}
       <button
         type="button"
         onClick={retry}
         disabled={retrying}
         aria-label={`Retry ${source.title}`}
-        className={SMALL_BUTTON}
+        className={button("primary", "sm")}
       >
         {retrying ? "Retrying…" : "Retry"}
       </button>
@@ -184,13 +290,13 @@ function DeleteSourceButton({ source, onDeleted }: { source: Source; onDeleted: 
 
   return (
     <>
-      {error && <span className="text-xs text-red-600">{error}</span>}
+      {error && <span role="alert" className="text-xs text-danger">{error}</span>}
       <button
         type="button"
         onClick={remove}
         disabled={deleting}
         aria-label={`Delete ${source.title}`}
-        className={SMALL_BUTTON}
+        className={button("danger", "sm")}
       >
         {deleting ? "Deleting…" : "Delete"}
       </button>
@@ -224,24 +330,24 @@ function SourceCollections({
   }
 
   return (
-    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+    <div className="mt-2 flex flex-wrap items-center gap-1.5">
       {memberships.map((id) => (
         <span
           key={id}
-          className="inline-flex items-center gap-1 rounded-full bg-zinc-100 py-0.5 pl-2.5 pr-1 text-xs text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+          className="inline-flex items-center gap-0.5 rounded-full border border-border bg-surface-muted py-0.5 pr-0.5 pl-2.5 text-xs text-fg-muted"
         >
           {names.get(id)}
           <button
             type="button"
             onClick={() => remove(id)}
             aria-label={`Remove ${source.title} from ${names.get(id)}`}
-            className="rounded-full px-1 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+            className="flex size-6 cursor-pointer items-center justify-center rounded-full hover:bg-border-strong hover:text-fg"
           >
-            ×
+            <XIcon className="size-3" />
           </button>
         </span>
       ))}
-      {error && <span className="text-xs text-red-600">{error}</span>}
+      {error && <span role="alert" className="text-xs text-danger">{error}</span>}
     </div>
   );
 }
@@ -288,34 +394,24 @@ function YouTubeForm({ collections, onAdded }: { collections: Collection[]; onAd
   }
 
   return (
-    <form
-      onSubmit={add}
-      className="w-full rounded-xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-950"
-    >
-      <label htmlFor="youtube-url" className="text-sm font-medium uppercase tracking-wide text-zinc-500">
+    <form onSubmit={add} className={PANEL}>
+      <label htmlFor="youtube-url" className={`flex items-center gap-2 ${EYEBROW}`}>
+        <LinkIcon className="size-3.5" />
         Add a YouTube video or playlist
       </label>
-      <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
+      <div className="mt-3 flex flex-col gap-2">
         <input
           id="youtube-url"
           type="text"
           inputMode="url"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
-          placeholder="https://www.youtube.com/watch?v=… or /playlist?list=…"
+          placeholder="https://www.youtube.com/watch?v=…"
+          aria-describedby="youtube-help"
           required
-          className="flex-1 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
+          className={FIELD}
         />
-        <button
-          type="submit"
-          disabled={adding || !url.trim()}
-          className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
-        >
-          {adding ? "Adding…" : playlist ? "Add playlist" : "Add video"}
-        </button>
-      </div>
-      {collections.length > 0 && (
-        <div className="mt-3">
+        {collections.length > 0 && (
           <CollectionSelect
             id="youtube-collection"
             label="Into"
@@ -324,18 +420,22 @@ function YouTubeForm({ collections, onAdded }: { collections: Collection[]; onAd
             value={collection.value}
             onChange={collection.setValue}
           />
-        </div>
-      )}
-      <p className="mt-2 text-xs text-zinc-500">
+        )}
+        <button type="submit" disabled={adding || !url.trim()} className={button("primary")}>
+          {adding && <Spinner />}
+          {adding ? "Adding…" : playlist ? "Add playlist" : "Add video"}
+        </button>
+      </div>
+      <p id="youtube-help" className="mt-3 text-xs leading-5 text-fg-muted">
         Only the audio is downloaded, and it is deleted once transcribed. A playlist adds each
         of its videos; videos already in the archive are not added twice.
       </p>
       {notice && (
-        <p className="mt-3 text-sm text-zinc-700 dark:text-zinc-300" role="status">
+        <p className="mt-3 rounded-lg bg-info-soft px-3 py-2 text-sm text-info" role="status">
           {notice}
         </p>
       )}
-      {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+      {error && <ErrorMessage className="mt-3">{error}</ErrorMessage>}
     </form>
   );
 }
@@ -364,14 +464,12 @@ function UploadForm({ collections, onUploaded }: { collections: Collection[]; on
   }
 
   return (
-    <form
-      onSubmit={upload}
-      className="w-full rounded-xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-950"
-    >
-      <label htmlFor="media-file" className="text-sm font-medium uppercase tracking-wide text-zinc-500">
+    <form onSubmit={upload} className={PANEL}>
+      <label htmlFor="media-file" className={`flex items-center gap-2 ${EYEBROW}`}>
+        <UploadIcon className="size-3.5" />
         Add a recording
       </label>
-      <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
+      <div className="mt-3 flex flex-col gap-2">
         <input
           ref={inputRef}
           id="media-file"
@@ -379,18 +477,9 @@ function UploadForm({ collections, onUploaded }: { collections: Collection[]; on
           type="file"
           accept="audio/*,video/*"
           required
-          className="flex-1 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-zinc-100 file:px-3 file:py-1.5 file:text-sm file:font-medium dark:file:bg-zinc-800"
+          className="w-full min-w-0 cursor-pointer rounded-lg border border-dashed border-border-strong p-2 text-sm text-fg-muted file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-surface-muted file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-fg hover:border-ring"
         />
-        <button
-          type="submit"
-          disabled={uploading}
-          className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900"
-        >
-          {uploading ? "Uploading…" : "Upload"}
-        </button>
-      </div>
-      {collections.length > 0 && (
-        <div className="mt-3">
+        {collections.length > 0 && (
           <CollectionSelect
             id="upload-collection"
             label="Into"
@@ -399,9 +488,13 @@ function UploadForm({ collections, onUploaded }: { collections: Collection[]; on
             value={collection.value}
             onChange={collection.setValue}
           />
-        </div>
-      )}
-      {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+        )}
+        <button type="submit" disabled={uploading} className={button("secondary")}>
+          {uploading && <Spinner />}
+          {uploading ? "Uploading…" : "Upload"}
+        </button>
+      </div>
+      {error && <ErrorMessage className="mt-3">{error}</ErrorMessage>}
     </form>
   );
 }

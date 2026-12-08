@@ -60,7 +60,9 @@ def build_worker(
         ctx["media_dir"] = settings.uploads_dir
         ctx["license_policy"] = settings.license_policy
         ctx["kept_audio_dir"] = settings.kept_audio_dir if settings.keep_audio else None
-        ctx["index"] = ChunkIndex(url=settings.qdrant_url, collection=settings.qdrant_collection)
+        ctx["index"] = await ChunkIndex.open(
+            url=settings.qdrant_url, collection=settings.qdrant_collection
+        )
         # A single worker runs at a time, so anything still transcribing was orphaned.
         if failed := await ingestion.fail_interrupted_jobs(ctx["pool"]):
             log.warning("marked %d interrupted ingestion job(s) as failed", failed)

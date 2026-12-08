@@ -1,3 +1,4 @@
+import { PlayIcon } from "@/components/ui";
 import { formatTimestamp, youtubeEmbedUrl } from "@/lib/api";
 
 /** Where the embedded player should be: a video, the second to start at, and a counter that
@@ -13,7 +14,7 @@ export type PlayerPosition = {
  * at the right second. */
 export function YouTubePlayer({ position }: { position: PlayerPosition }) {
   return (
-    <figure className="overflow-hidden rounded-lg border border-zinc-200 bg-black dark:border-zinc-800">
+    <figure className="overflow-hidden rounded-xl border border-border bg-black shadow-md">
       <iframe
         // A new key reloads the player, so it starts at the new second.
         key={position.seek}
@@ -23,8 +24,10 @@ export function YouTubePlayer({ position }: { position: PlayerPosition }) {
         allowFullScreen
         className="aspect-video w-full"
       />
-      <figcaption className="bg-white px-3 py-2 text-sm text-zinc-600 dark:bg-zinc-950 dark:text-zinc-400">
-        {position.title} · from {formatTimestamp(position.seconds)}
+      <figcaption className="flex items-center gap-2 bg-surface px-3 py-2 text-sm text-fg-muted">
+        <PlayIcon className="size-3 shrink-0 text-accent" />
+        <span className="min-w-0 truncate">{position.title}</span>
+        <span className="shrink-0 font-mono text-xs text-accent">from {formatTimestamp(position.seconds)}</span>
       </figcaption>
     </figure>
   );
