@@ -1,0 +1,175 @@
+{
+  "corpus": "corpus.json",
+  "questions": [
+    {
+      "id": "qdrant-language",
+      "question": "Qdrant hangi programlama diliyle yazılmış?",
+      "expected": [
+        {
+          "source": "vector-search",
+          "start_seconds": 75,
+          "end_seconds": 90
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "approximate-search",
+      "question": "Yaklaşık en yakın komşu araması için hangi yapı kullanılıyor?",
+      "expected": [
+        {
+          "source": "vector-search",
+          "start_seconds": 120,
+          "end_seconds": 150
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "vector-similarity",
+      "question": "How is similarity between two vectors usually measured?",
+      "expected": [
+        {
+          "source": "vector-search",
+          "start_seconds": 60,
+          "end_seconds": 75
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "starter-ready",
+      "question": "Ekşi maya starter'ı ne zaman kullanıma hazır olur?",
+      "expected": [
+        {
+          "source": "sourdough",
+          "start_seconds": 60,
+          "end_seconds": 75
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "fridge-rest",
+      "question": "Hamur fırına girmeden önce buzdolabında ne kadar bekler?",
+      "expected": [
+        {
+          "source": "sourdough",
+          "start_seconds": 120,
+          "end_seconds": 135
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "baking-temperature",
+      "question": "At what temperature is the bread baked?",
+      "expected": [
+        {
+          "source": "sourdough",
+          "start_seconds": 135,
+          "end_seconds": 150
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "marathon-weeks",
+      "question": "Maratona hazırlanmak için kaç hafta gerekir?",
+      "expected": [
+        {
+          "source": "marathon",
+          "start_seconds": 15,
+          "end_seconds": 30
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "weekly-increase",
+      "question": "Haftalık mesafe en fazla ne kadar artırılmalı?",
+      "expected": [
+        {
+          "source": "marathon",
+          "start_seconds": 60,
+          "end_seconds": 75
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "race-gels",
+      "question": "Yarış sırasında enerji jelleri ne sıklıkla alınmalı?",
+      "expected": [
+        {
+          "source": "marathon",
+          "start_seconds": 120,
+          "end_seconds": 135
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "galata-builders",
+      "question": "Who built the Galata Tower?",
+      "expected": [
+        {
+          "source": "galata-tower",
+          "start_seconds": 30,
+          "end_seconds": 45
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "galata-ottoman-use",
+      "question": "Galata Kulesi Osmanlı döneminde ne amaçla kullanıldı?",
+      "expected": [
+        {
+          "source": "galata-tower",
+          "start_seconds": 90,
+          "end_seconds": 105
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "hitting-the-wall",
+      "question": "Peki duvara toslamanın sebebi ne?",
+      "history": [
+        {
+          "question": "Yarış günü nasıl koşmalıyım?",
+          "answer": "Düşündüğünüzden yavaş başlayın, ilk saatten sonra her 45 dakikada bir jel alın."
+        }
+      ],
+      "standalone": "Maraton koşucularının duvara toslamasının sebebi nedir?",
+      "expected": [
+        {
+          "source": "marathon",
+          "start_seconds": 135,
+          "end_seconds": 150
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "pot-lid",
+      "question": "Peki kapağı ne zaman açılıyor?",
+      "history": [
+        {
+          "question": "Ekmek nasıl pişiriliyor?",
+          "answer": "250 derecede kapaklı bir döküm tencerede pişiriliyor."
+        }
+      ],
+      "standalone": "Ekşi maya ekmek pişirilirken tencerenin kapağı ne zaman açılır?",
+      "expected": [
+        {
+          "source": "sourdough",
+          "start_seconds": 150,
+          "end_seconds": 165
+        }
+      ],
+      "reviewed": true
+    }
+  ]
+}

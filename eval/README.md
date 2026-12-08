@@ -1,0 +1,99 @@
+# Evaluation
+
+Quality is measured, not claimed. A golden question set says, for each question, where in
+the archive its answer is; EchoLens is scored on finding it.
+
+## Files
+
+A **corpus** (`corpus.json`) holds transcripts, not recordings, so evaluating needs no
+transcription and gives the same chunks on every run:
+
+```json
+{
+  "sources": [
+    {
+      "key": "sourdough",
+      "title": "Weekend Kitchen: Sourdough from scratch",
+      "language": "en",
+      "hosts": [],
+      "guests": [],
+      "segments": [
+        { "start_seconds": 0, "end_seconds": 15, "text": "Hello and welcome to the Weekend Kitchen podcast." }
+      ]
+    }
+  ]
+}
+```
+
+A **golden set** (`golden.json`) names its corpus file (relative to itself) and lists the
+questions. Each question expects one or more passages: a time range in a corpus Source. A
+retrieved chunk that overlaps an expected passage found it.
+
+```json
+{
+  "corpus": "corpus.json",
+  "questions": [
+    {
+      "id": "fridge-rest",
+      "question": "Hamur fırına girmeden önce buzdolabında ne kadar bekler?",
+      "expected": [{ "source": "sourdough", "start_seconds": 120, "end_seconds": 135 }],
+      "reviewed": true
+    },
+    {
+      "id": "pot-lid",
+      "question": "Peki kapağı ne zaman açılıyor?",
+      "history": [
+        { "question": "Ekmek nasıl pişiriliyor?", "answer": "250 derecede kapaklı bir döküm tencerede." }
+      ],
+      "standalone": "Ekşi maya ekmek pişirilirken tencerenin kapağı ne zaman açılır?",
+      "expected": [{ "source": "sourdough", "start_seconds": 150, "end_seconds": 165 }],
+      "reviewed": true
+    }
+  ]
+}
+```
+
+- A **follow-up** has the conversation's earlier turns in `history`, and a `standalone` form:
+  what retrieval-only evaluation searches for, so it needs no language model. The full
+  evaluation asks the follow-up itself, rewritten as Ask rewrites it.
+- Only questions with `"reviewed": true` are evaluated (drafts start unreviewed).
+
+`seed/` is a small set over four short transcripts (three English, one Turkish), mostly
+asked in Turkish. It checks the harness and gates CI until the demo corpus's set (#20)
+replaces it.
+
+## Commands
+
+Run from `backend/`; the providers are the configured ones (`.env`).
+
+```sh
+# Recall@k and MRR. No language model is asked. With thresholds, it fails below them.
+uv run echolens eval retrieval --golden ../eval/seed/golden.json --min-recall 0.9 --min-mrr 0.8 --out dense.json
+
+# The full evaluation: answers judged by an LLM for faithfulness and relevance, and timed.
+uv run echolens eval answers --golden ../eval/seed/golden.json --out answers.json
+
+# Draft candidate questions (here 5 per Source, in Turkish) for a human to review.
+uv run echolens eval draft --corpus ../eval/seed/corpus.json --per-source 5 --language tr --out candidates.json
+
+# Compare saved reports, e.g. across retrieval configurations, as a Markdown table.
+uv run echolens eval compare dense.json hybrid.json
+```
+
+- **Recall@k**: the share of a question's expected passages found among the first k chunks,
+  averaged over the questions.
+- **MRR**: the mean of 1/rank of the first chunk that found an expected passage.
+- **Faithfulness** and **relevance**: an LLM judge's 1-5 scores, as 0-1. Faithfulness is
+  averaged over the answered questions, relevance over all of them (an unanswered question
+  scores 0).
+- A question whose providers were all unavailable (a rate limit, an outage) is counted under
+  Errors and left out of the averages.
+
+The search runs with `ECHOLENS_ASK_TOP_K` and `ECHOLENS_ASK_MIN_SCORE` unless `--top-k` and
+`--min-score` say otherwise, and in a Qdrant collection of its own per embedding model
+(`echolens_eval_<model>`), so it never touches the archive's index.
+
+## CI
+
+The `backend` job runs the retrieval gate on the seed set with Gemini embeddings when the
+repository has a `GEMINI_API_KEY` secret; without it, the gate is skipped with a warning.

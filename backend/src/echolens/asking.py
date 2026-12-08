@@ -1,14 +1,13 @@
 """Ask: retrieve the chunks relevant to a question and answer from them with Citations."""
 
 import uuid
-from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass
 
-import asyncpg
 from opentelemetry.trace import Span, Tracer
 
-from echolens import ingestion, telemetry
+from echolens import telemetry
 from echolens.chunk_index import ChunkIndex, ScoredChunk
 from echolens.embedding import Embedder
 from echolens.generation import (
@@ -69,6 +68,26 @@ class AnswerDelta:
     text: str
 
 
+# What Citations show about the Sources with these ids; a Source that no longer exists is
+# left out.
+SourceLookup = Callable[[set[uuid.UUID]], Awaitable[dict[uuid.UUID, CitedSource]]]
+
+
+async def retrieve(
+    query: str,
+    *,
+    embedder: Embedder,
+    index: ChunkIndex,
+    top_k: int,
+    min_score: float,
+    source_ids: set[uuid.UUID] | None = None,
+) -> list[ScoredChunk]:
+    """The chunks most similar to the query, best first: at most `top_k`, none scoring
+    below `min_score`; from the given Sources only, or from all when `source_ids` is None."""
+    hits = await index.search(await embedder.embed_query(query), limit=top_k, source_ids=source_ids)
+    return [h for h in hits if h.score >= min_score]
+
+
 def _not_found(rewritten_query: str | None, served_by: ServedBy | None = None) -> Answer:
     return Answer(
         found=False,
@@ -82,7 +101,7 @@ def _not_found(rewritten_query: str | None, served_by: ServedBy | None = None) -
 async def ask_streaming(
     question: str,
     *,
-    pool: asyncpg.Pool,
+    sources: SourceLookup,
     embedder: Embedder,
     index: ChunkIndex,
     generators: Sequence[AnswerGenerator],
@@ -110,7 +129,7 @@ async def ask_streaming(
         # span it holds open ends before the `ask` span.
         events = _ask(
             question,
-            pool=pool,
+            sources=sources,
             embedder=embedder,
             index=index,
             generators=generators,
@@ -132,7 +151,7 @@ async def ask_streaming(
 async def _ask(
     question: str,
     *,
-    pool: asyncpg.Pool,
+    sources: SourceLookup,
     embedder: Embedder,
     index: ChunkIndex,
     generators: Sequence[AnswerGenerator],
@@ -159,15 +178,19 @@ async def _ask(
             record_served_by(span, served_by)
         question = rewritten_query
     with stage(tracer, "retrieve", root) as span:
-        hits = await index.search(
-            await embedder.embed_query(question), limit=top_k, source_ids=source_ids
+        hits = await retrieve(
+            question,
+            embedder=embedder,
+            index=index,
+            top_k=top_k,
+            min_score=min_score,
+            source_ids=source_ids,
         )
-        hits = [h for h in hits if h.score >= min_score]
-        sources = await ingestion.get_cited_sources(pool, {h.source_id for h in hits})
+        found = await sources({h.source_id for h in hits})
         # A Source deleted after indexing is missing; its chunks are no longer evidence.
         retrieved: dict[int, tuple[ScoredChunk, CitedSource]] = {
-            number: (hit, sources[hit.source_id])
-            for number, hit in enumerate((h for h in hits if h.source_id in sources), start=1)
+            number: (hit, found[hit.source_id])
+            for number, hit in enumerate((h for h in hits if h.source_id in found), start=1)
         }
         span.set_attribute("echolens.retrieved_chunks", len(retrieved))
     if not retrieved:

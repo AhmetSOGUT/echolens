@@ -2,13 +2,16 @@
 
 echolens setup             detect the hardware, choose a Hardware Profile, write the config
 echolens download-models   download the configured local models (e.g. inside Docker)
+echolens eval ...          evaluate retrieval and answers on a golden set (see --help)
 """
 
 import argparse
+import asyncio
 import sys
 from pathlib import Path
 
 from echolens.config import Settings
+from echolens.evaluation import commands as evaluation
 from echolens.hardware import detect_hardware
 from echolens.models import LocalModelDownloader
 from echolens.profiles import PROFILES
@@ -41,6 +44,7 @@ def main(argv: list[str] | None = None) -> int:
         "--no-download", action="store_true", help="leave models to download on first use"
     )
     commands.add_parser("download-models", help="download the configured local models")
+    evaluation.add_commands(commands)
     args = parser.parse_args(argv)
 
     console = TerminalConsole()
@@ -63,6 +67,8 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
         settings = Settings()
+        if args.command == "eval":
+            return asyncio.run(evaluation.run(args, settings))
         arrived = download_models(settings, console, LocalModelDownloader(settings))
         return 0 if arrived else 1
     except (KeyboardInterrupt, EOFError):

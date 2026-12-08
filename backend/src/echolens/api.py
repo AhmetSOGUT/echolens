@@ -1,3 +1,4 @@
+import functools
 import json
 import logging
 import uuid
@@ -516,7 +517,7 @@ def create_app(
             source_ids = await source_collections.source_ids(_pool(request), body.collection_id)
         events = asking.ask_streaming(
             question,
-            pool=_pool(request),
+            sources=functools.partial(ingestion.get_cited_sources, _pool(request)),
             embedder=embedder,
             index=request.app.state.index,
             generators=generators,
