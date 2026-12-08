@@ -21,4 +21,4 @@
 
 - Setup runs on the host (it needs `nvidia-smi`; a container sees no GPU unless given one), and Docker users download models with `docker compose run --rm worker echolens download-models`.
 - Changing profile changes the embedder for `cloud-free` (Gemini) versus the others (local bge-m3), which needs a re-index (ADR 0003).
-- Reranking (#18) will add a reranker to the profiles and to `required_models`.
+- Reranking (#18) added the reranker to the profiles (local in all but `cloud-free`) and to `required_models` (ADR 0006).

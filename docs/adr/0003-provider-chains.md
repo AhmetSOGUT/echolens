@@ -21,7 +21,7 @@ Two things don't fit a plain "try the next one" loop:
 - When every provider is unavailable, the error names each provider and why, and when its limit resets if the provider said (a `Retry-After` header, or the `retryDelay` in a Google API error body).
 - The settings these replace (`ECHOLENS_TRANSCRIBER`, `ECHOLENS_GENERATOR`, `ECHOLENS_GENERATOR_MODEL`) are no longer read; setting one warns with the name of its replacement.
 - **Embeddings have no chain.** `ECHOLENS_EMBEDDER` picks one embedder (`local` bge-m3, or `gemini`). Switching means re-indexing; the index refuses vectors of another dimension with a message saying so.
-- **Reranking** doesn't exist yet. When it lands (#18), it gets a chain like generation: a reranker only reorders, so any reranker can stand in for another.
+- **Reranking** doesn't exist yet. When it lands (#18), it gets a chain like generation: a reranker only reorders, so any reranker can stand in for another. *Superseded by ADR 0006: reranking landed as one setting, local or none, not a chain.*
 
 ## Consequences
 

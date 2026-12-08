@@ -8,7 +8,7 @@ import httpx
 
 from echolens.config import Settings
 
-ModelKind = Literal["whisper", "embedding", "ollama"]
+ModelKind = Literal["whisper", "embedding", "reranker", "ollama"]
 
 
 @dataclass(frozen=True)
@@ -17,7 +17,12 @@ class ModelDownload:
     name: str
 
     def __str__(self) -> str:
-        what = {"whisper": "Whisper", "embedding": "embedding model", "ollama": "Ollama model"}
+        what = {
+            "whisper": "Whisper",
+            "embedding": "embedding model",
+            "reranker": "reranking model",
+            "ollama": "Ollama model",
+        }
         return f"{what[self.kind]} {self.name}"
 
 
@@ -36,6 +41,8 @@ def required_models(settings: Settings) -> list[ModelDownload]:
         models.append(ModelDownload("whisper", settings.faster_whisper_model))
     if settings.embedder == "local":
         models.append(ModelDownload("embedding", settings.embedding_model))
+    if settings.reranker == "local":
+        models.append(ModelDownload("reranker", settings.reranker_model))
     if "ollama" in settings.generation_chain:
         models.append(ModelDownload("ollama", settings.ollama_model))
     return models
@@ -59,6 +66,8 @@ class LocalModelDownloader:
             self._whisper(model.name)
         elif model.kind == "embedding":
             self._embedding(model.name)
+        elif model.kind == "reranker":
+            self._reranker(model.name)
         else:
             self._ollama(model.name)
 
@@ -81,6 +90,18 @@ class LocalModelDownloader:
 
         try:
             FastEmbedEmbedder(model=name, cache_dir=self._settings.model_cache_dir).load()
+        except Exception as exc:
+            raise ModelDownloadError(f"{name} could not be downloaded: {exc}") from exc
+
+    def _reranker(self, name: str) -> None:
+        try:
+            import fastembed  # noqa: F401
+        except ImportError as exc:
+            raise ModelDownloadError(_NEEDS_LOCAL_EXTRA.format(package="fastembed")) from exc
+        from echolens.rerankers.fastembed import FastEmbedReranker
+
+        try:
+            FastEmbedReranker(model=name, cache_dir=self._settings.model_cache_dir).load()
         except Exception as exc:
             raise ModelDownloadError(f"{name} could not be downloaded: {exc}") from exc
 

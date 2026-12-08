@@ -2,6 +2,7 @@
 
 echolens setup             detect the hardware, choose a Hardware Profile, write the config
 echolens download-models   download the configured local models (e.g. inside Docker)
+echolens reindex           rebuild the search index from the stored transcripts
 echolens eval ...          evaluate retrieval and answers on a golden set (see --help)
 """
 
@@ -10,9 +11,14 @@ import asyncio
 import sys
 from pathlib import Path
 
+from echolens import db
+from echolens.chunk_index import ChunkIndex
 from echolens.config import Settings
+from echolens.embedders import build_embedder
+from echolens.embedding import EmbeddingError
 from echolens.evaluation import commands as evaluation
 from echolens.hardware import detect_hardware
+from echolens.ingestion import reindex
 from echolens.models import LocalModelDownloader
 from echolens.profiles import PROFILES
 from echolens.setup import download_models, run_setup
@@ -34,6 +40,22 @@ def _default_env_file() -> Path:
     return Path.cwd() / ".env"
 
 
+async def _reindex(settings: Settings, console: TerminalConsole) -> int:
+    pool = await db.create_pool(settings.database_url)
+    index = ChunkIndex(url=settings.qdrant_url, collection=settings.qdrant_collection)
+    try:
+        console.say("Rebuilding the index; searches find less until it finishes.")
+        count = await reindex(pool, index, build_embedder(settings))
+    except EmbeddingError as exc:
+        console.say(f"Reindexing failed: {exc} Run it again to finish.")
+        return 1
+    finally:
+        await index.close()
+        await pool.close()
+    console.say(f"Reindexed {count} Sources.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="echolens")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -44,6 +66,11 @@ def main(argv: list[str] | None = None) -> int:
         "--no-download", action="store_true", help="leave models to download on first use"
     )
     commands.add_parser("download-models", help="download the configured local models")
+    commands.add_parser(
+        "reindex",
+        help="rebuild the search index from the stored transcripts (after switching "
+        "embedding models, or to enable hybrid search on an older index)",
+    )
     evaluation.add_commands(commands)
     args = parser.parse_args(argv)
 
@@ -69,6 +96,8 @@ def main(argv: list[str] | None = None) -> int:
         settings = Settings()
         if args.command == "eval":
             return asyncio.run(evaluation.run(args, settings))
+        if args.command == "reindex":
+            return asyncio.run(_reindex(settings, console))
         arrived = download_models(settings, console, LocalModelDownloader(settings))
         return 0 if arrived else 1
     except (KeyboardInterrupt, EOFError):

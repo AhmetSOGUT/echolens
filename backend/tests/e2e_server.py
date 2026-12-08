@@ -119,6 +119,7 @@ def _e2e_settings() -> Settings:
         qdrant_collection="echolens-e2e",
         cors_origins=[os.environ.get("ECHOLENS_E2E_WEB_ORIGIN", "http://localhost:3100")],
         ask_min_score=0.1,  # the fake embedder's scores run lower than bge-m3's
+        reranker="none",
     )
 
 

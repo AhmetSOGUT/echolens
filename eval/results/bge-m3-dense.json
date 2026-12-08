@@ -1,0 +1,797 @@
+{
+  "kind": "retrieval",
+  "label": "bge-m3, dense",
+  "top_k": 8,
+  "min_score": 0.0,
+  "questions": 13,
+  "skipped": 0,
+  "recall_at": {
+    "1": 1.0,
+    "3": 1.0,
+    "5": 1.0,
+    "8": 1.0
+  },
+  "mrr": 1.0,
+  "results": [
+    {
+      "id": "qdrant-language",
+      "retrieved": [
+        {
+          "source": "vector-search",
+          "start_seconds": 60.0,
+          "end_seconds": 105.0,
+          "score": 0.6343732
+        },
+        {
+          "source": "vector-search",
+          "start_seconds": 0.0,
+          "end_seconds": 45.0,
+          "score": 0.3637351
+        },
+        {
+          "source": "vector-search",
+          "start_seconds": 30.0,
+          "end_seconds": 75.0,
+          "score": 0.35356474
+        },
+        {
+          "source": "vector-search",
+          "start_seconds": 90.0,
+          "end_seconds": 135.0,
+          "score": 0.3531934
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 0.0,
+          "end_seconds": 45.0,
+          "score": 0.32541555
+        },
+        {
+          "source": "vector-search",
+          "start_seconds": 120.0,
+          "end_seconds": 165.0,
+          "score": 0.32247525
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 150.0,
+          "end_seconds": 180.0,
+          "score": 0.3216858
+        },
+        {
+          "source": "galata-tower",
+          "start_seconds": 150.0,
+          "end_seconds": 180.0,
+          "score": 0.3106669
+        }
+      ],
+      "recall_at": {
+        "1": 1.0,
+        "3": 1.0,
+        "5": 1.0,
+        "8": 1.0
+      },
+      "reciprocal_rank": 1.0
+    },
+    {
+      "id": "approximate-search",
+      "retrieved": [
+        {
+          "source": "vector-search",
+          "start_seconds": 120.0,
+          "end_seconds": 165.0,
+          "score": 0.5483792
+        },
+        {
+          "source": "vector-search",
+          "start_seconds": 90.0,
+          "end_seconds": 135.0,
+          "score": 0.4755341
+        },
+        {
+          "source": "vector-search",
+          "start_seconds": 60.0,
+          "end_seconds": 105.0,
+          "score": 0.4272495
+        },
+        {
+          "source": "vector-search",
+          "start_seconds": 30.0,
+          "end_seconds": 75.0,
+          "score": 0.42070907
+        },
+        {
+          "source": "vector-search",
+          "start_seconds": 150.0,
+          "end_seconds": 180.0,
+          "score": 0.4144994
+        },
+        {
+          "source": "galata-tower",
+          "start_seconds": 90.0,
+          "end_seconds": 135.0,
+          "score": 0.3991114
+        },
+        {
+          "source": "galata-tower",
+          "start_seconds": 150.0,
+          "end_seconds": 180.0,
+          "score": 0.38930014
+        },
+        {
+          "source": "galata-tower",
+          "start_seconds": 120.0,
+          "end_seconds": 165.0,
+          "score": 0.38614038
+        }
+      ],
+      "recall_at": {
+        "1": 1.0,
+        "3": 1.0,
+        "5": 1.0,
+        "8": 1.0
+      },
+      "reciprocal_rank": 1.0
+    },
+    {
+      "id": "vector-similarity",
+      "retrieved": [
+        {
+          "source": "vector-search",
+          "start_seconds": 30.0,
+          "end_seconds": 75.0,
+          "score": 0.59665596
+        },
+        {
+          "source": "vector-search",
+          "start_seconds": 60.0,
+          "end_seconds": 105.0,
+          "score": 0.58496016
+        },
+        {
+          "source": "vector-search",
+          "start_seconds": 90.0,
+          "end_seconds": 135.0,
+          "score": 0.55149114
+        },
+        {
+          "source": "vector-search",
+          "start_seconds": 0.0,
+          "end_seconds": 45.0,
+          "score": 0.49372324
+        },
+        {
+          "source": "vector-search",
+          "start_seconds": 120.0,
+          "end_seconds": 165.0,
+          "score": 0.44159347
+        },
+        {
+          "source": "vector-search",
+          "start_seconds": 150.0,
+          "end_seconds": 180.0,
+          "score": 0.39789578
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 30.0,
+          "end_seconds": 75.0,
+          "score": 0.3674528
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 60.0,
+          "end_seconds": 105.0,
+          "score": 0.36570483
+        }
+      ],
+      "recall_at": {
+        "1": 1.0,
+        "3": 1.0,
+        "5": 1.0,
+        "8": 1.0
+      },
+      "reciprocal_rank": 1.0
+    },
+    {
+      "id": "starter-ready",
+      "retrieved": [
+        {
+          "source": "sourdough",
+          "start_seconds": 30.0,
+          "end_seconds": 75.0,
+          "score": 0.60027623
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 60.0,
+          "end_seconds": 105.0,
+          "score": 0.55974907
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 150.0,
+          "end_seconds": 180.0,
+          "score": 0.43191314
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 120.0,
+          "end_seconds": 165.0,
+          "score": 0.41627914
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 0.0,
+          "end_seconds": 45.0,
+          "score": 0.4051152
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 90.0,
+          "end_seconds": 135.0,
+          "score": 0.39217517
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 150.0,
+          "end_seconds": 180.0,
+          "score": 0.38841882
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 0.0,
+          "end_seconds": 45.0,
+          "score": 0.36819702
+        }
+      ],
+      "recall_at": {
+        "1": 1.0,
+        "3": 1.0,
+        "5": 1.0,
+        "8": 1.0
+      },
+      "reciprocal_rank": 1.0
+    },
+    {
+      "id": "fridge-rest",
+      "retrieved": [
+        {
+          "source": "sourdough",
+          "start_seconds": 90.0,
+          "end_seconds": 135.0,
+          "score": 0.6193693
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 120.0,
+          "end_seconds": 165.0,
+          "score": 0.60864395
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 150.0,
+          "end_seconds": 180.0,
+          "score": 0.5755752
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 60.0,
+          "end_seconds": 105.0,
+          "score": 0.52615577
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 30.0,
+          "end_seconds": 75.0,
+          "score": 0.4941043
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 0.0,
+          "end_seconds": 45.0,
+          "score": 0.44323596
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 90.0,
+          "end_seconds": 135.0,
+          "score": 0.4238816
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 120.0,
+          "end_seconds": 165.0,
+          "score": 0.4211682
+        }
+      ],
+      "recall_at": {
+        "1": 1.0,
+        "3": 1.0,
+        "5": 1.0,
+        "8": 1.0
+      },
+      "reciprocal_rank": 1.0
+    },
+    {
+      "id": "baking-temperature",
+      "retrieved": [
+        {
+          "source": "sourdough",
+          "start_seconds": 120.0,
+          "end_seconds": 165.0,
+          "score": 0.63362104
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 0.0,
+          "end_seconds": 45.0,
+          "score": 0.5630751
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 90.0,
+          "end_seconds": 135.0,
+          "score": 0.54601425
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 150.0,
+          "end_seconds": 180.0,
+          "score": 0.5035068
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 60.0,
+          "end_seconds": 105.0,
+          "score": 0.49523205
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 30.0,
+          "end_seconds": 75.0,
+          "score": 0.477625
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 120.0,
+          "end_seconds": 165.0,
+          "score": 0.3653849
+        },
+        {
+          "source": "galata-tower",
+          "start_seconds": 60.0,
+          "end_seconds": 105.0,
+          "score": 0.35395473
+        }
+      ],
+      "recall_at": {
+        "1": 1.0,
+        "3": 1.0,
+        "5": 1.0,
+        "8": 1.0
+      },
+      "reciprocal_rank": 1.0
+    },
+    {
+      "id": "marathon-weeks",
+      "retrieved": [
+        {
+          "source": "marathon",
+          "start_seconds": 0.0,
+          "end_seconds": 45.0,
+          "score": 0.7328544
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 60.0,
+          "end_seconds": 105.0,
+          "score": 0.5954081
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 30.0,
+          "end_seconds": 75.0,
+          "score": 0.563115
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 90.0,
+          "end_seconds": 135.0,
+          "score": 0.55189157
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 150.0,
+          "end_seconds": 180.0,
+          "score": 0.51254594
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 120.0,
+          "end_seconds": 165.0,
+          "score": 0.5120444
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 60.0,
+          "end_seconds": 105.0,
+          "score": 0.4835322
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 90.0,
+          "end_seconds": 135.0,
+          "score": 0.4620033
+        }
+      ],
+      "recall_at": {
+        "1": 1.0,
+        "3": 1.0,
+        "5": 1.0,
+        "8": 1.0
+      },
+      "reciprocal_rank": 1.0
+    },
+    {
+      "id": "weekly-increase",
+      "retrieved": [
+        {
+          "source": "marathon",
+          "start_seconds": 60.0,
+          "end_seconds": 105.0,
+          "score": 0.6582695
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 30.0,
+          "end_seconds": 75.0,
+          "score": 0.64282185
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 0.0,
+          "end_seconds": 45.0,
+          "score": 0.5283917
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 90.0,
+          "end_seconds": 135.0,
+          "score": 0.5112002
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 30.0,
+          "end_seconds": 75.0,
+          "score": 0.48710066
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 90.0,
+          "end_seconds": 135.0,
+          "score": 0.48240343
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 120.0,
+          "end_seconds": 165.0,
+          "score": 0.48066986
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 60.0,
+          "end_seconds": 105.0,
+          "score": 0.46377864
+        }
+      ],
+      "recall_at": {
+        "1": 1.0,
+        "3": 1.0,
+        "5": 1.0,
+        "8": 1.0
+      },
+      "reciprocal_rank": 1.0
+    },
+    {
+      "id": "race-gels",
+      "retrieved": [
+        {
+          "source": "marathon",
+          "start_seconds": 90.0,
+          "end_seconds": 135.0,
+          "score": 0.62454736
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 120.0,
+          "end_seconds": 165.0,
+          "score": 0.60690296
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 60.0,
+          "end_seconds": 105.0,
+          "score": 0.53864574
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 150.0,
+          "end_seconds": 180.0,
+          "score": 0.5276967
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 30.0,
+          "end_seconds": 75.0,
+          "score": 0.505569
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 30.0,
+          "end_seconds": 75.0,
+          "score": 0.4681878
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 0.0,
+          "end_seconds": 45.0,
+          "score": 0.4454282
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 60.0,
+          "end_seconds": 105.0,
+          "score": 0.3989854
+        }
+      ],
+      "recall_at": {
+        "1": 1.0,
+        "3": 1.0,
+        "5": 1.0,
+        "8": 1.0
+      },
+      "reciprocal_rank": 1.0
+    },
+    {
+      "id": "galata-builders",
+      "retrieved": [
+        {
+          "source": "galata-tower",
+          "start_seconds": 0.0,
+          "end_seconds": 45.0,
+          "score": 0.6095096
+        },
+        {
+          "source": "galata-tower",
+          "start_seconds": 30.0,
+          "end_seconds": 75.0,
+          "score": 0.4441131
+        },
+        {
+          "source": "galata-tower",
+          "start_seconds": 60.0,
+          "end_seconds": 105.0,
+          "score": 0.4187906
+        },
+        {
+          "source": "galata-tower",
+          "start_seconds": 90.0,
+          "end_seconds": 135.0,
+          "score": 0.36984235
+        },
+        {
+          "source": "galata-tower",
+          "start_seconds": 150.0,
+          "end_seconds": 180.0,
+          "score": 0.3416844
+        },
+        {
+          "source": "galata-tower",
+          "start_seconds": 120.0,
+          "end_seconds": 165.0,
+          "score": 0.31522733
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 120.0,
+          "end_seconds": 165.0,
+          "score": 0.2576879
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 120.0,
+          "end_seconds": 165.0,
+          "score": 0.25446057
+        }
+      ],
+      "recall_at": {
+        "1": 1.0,
+        "3": 1.0,
+        "5": 1.0,
+        "8": 1.0
+      },
+      "reciprocal_rank": 1.0
+    },
+    {
+      "id": "galata-ottoman-use",
+      "retrieved": [
+        {
+          "source": "galata-tower",
+          "start_seconds": 90.0,
+          "end_seconds": 135.0,
+          "score": 0.6213318
+        },
+        {
+          "source": "galata-tower",
+          "start_seconds": 0.0,
+          "end_seconds": 45.0,
+          "score": 0.5868505
+        },
+        {
+          "source": "galata-tower",
+          "start_seconds": 60.0,
+          "end_seconds": 105.0,
+          "score": 0.5358706
+        },
+        {
+          "source": "galata-tower",
+          "start_seconds": 30.0,
+          "end_seconds": 75.0,
+          "score": 0.4586901
+        },
+        {
+          "source": "galata-tower",
+          "start_seconds": 150.0,
+          "end_seconds": 180.0,
+          "score": 0.43732134
+        },
+        {
+          "source": "galata-tower",
+          "start_seconds": 120.0,
+          "end_seconds": 165.0,
+          "score": 0.39736256
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 120.0,
+          "end_seconds": 165.0,
+          "score": 0.3157778
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 150.0,
+          "end_seconds": 180.0,
+          "score": 0.30254674
+        }
+      ],
+      "recall_at": {
+        "1": 1.0,
+        "3": 1.0,
+        "5": 1.0,
+        "8": 1.0
+      },
+      "reciprocal_rank": 1.0
+    },
+    {
+      "id": "hitting-the-wall",
+      "retrieved": [
+        {
+          "source": "marathon",
+          "start_seconds": 120.0,
+          "end_seconds": 165.0,
+          "score": 0.53607404
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 60.0,
+          "end_seconds": 105.0,
+          "score": 0.42963094
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 90.0,
+          "end_seconds": 135.0,
+          "score": 0.4277926
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 150.0,
+          "end_seconds": 180.0,
+          "score": 0.42382094
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 30.0,
+          "end_seconds": 75.0,
+          "score": 0.41169053
+        },
+        {
+          "source": "marathon",
+          "start_seconds": 0.0,
+          "end_seconds": 45.0,
+          "score": 0.40806186
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 0.0,
+          "end_seconds": 45.0,
+          "score": 0.3225419
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 90.0,
+          "end_seconds": 135.0,
+          "score": 0.3179538
+        }
+      ],
+      "recall_at": {
+        "1": 1.0,
+        "3": 1.0,
+        "5": 1.0,
+        "8": 1.0
+      },
+      "reciprocal_rank": 1.0
+    },
+    {
+      "id": "pot-lid",
+      "retrieved": [
+        {
+          "source": "sourdough",
+          "start_seconds": 150.0,
+          "end_seconds": 180.0,
+          "score": 0.53591824
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 120.0,
+          "end_seconds": 165.0,
+          "score": 0.5154774
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 30.0,
+          "end_seconds": 75.0,
+          "score": 0.45768684
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 60.0,
+          "end_seconds": 105.0,
+          "score": 0.42671084
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 90.0,
+          "end_seconds": 135.0,
+          "score": 0.42138416
+        },
+        {
+          "source": "sourdough",
+          "start_seconds": 0.0,
+          "end_seconds": 45.0,
+          "score": 0.38671356
+        },
+        {
+          "source": "galata-tower",
+          "start_seconds": 60.0,
+          "end_seconds": 105.0,
+          "score": 0.38230714
+        },
+        {
+          "source": "galata-tower",
+          "start_seconds": 90.0,
+          "end_seconds": 135.0,
+          "score": 0.37620234
+        }
+      ],
+      "recall_at": {
+        "1": 1.0,
+        "3": 1.0,
+        "5": 1.0,
+        "8": 1.0
+      },
+      "reciprocal_rank": 1.0
+    }
+  ]
+}

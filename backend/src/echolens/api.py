@@ -26,6 +26,9 @@ from echolens.ingestion import IngestionJob, JobStatus, Source
 from echolens.licensing import license_warning
 from echolens.queue import IngestionQueue
 from echolens.readiness import check_dependencies
+from echolens.rerankers import build_reranker
+from echolens.reranking import Reranker, RerankingError
+from echolens.retrieval import Retriever
 from echolens.rewriting import ConversationTurn, QueryRewriter
 from echolens.source_collections import Collection
 from echolens.sources import SourceKind, SourceRejected, VideoMetadata
@@ -258,7 +261,7 @@ async def _server_sent_events(
                 yield _sse("delta", {"text": event.text})
             else:
                 yield _sse("answer", AnswerOut.of(event).model_dump(mode="json"))
-    except (EmbeddingError, GenerationError) as exc:
+    except (EmbeddingError, RerankingError, GenerationError) as exc:
         yield _sse("error", {"detail": str(exc)})
     except Exception:
         # The response has already started (HTTP 200), so the stream must say it failed.
@@ -293,6 +296,7 @@ def create_app(
     generators: Sequence[AnswerGenerator] | None = None,
     youtube: YouTubeResolver | None = None,
     rewriters: Sequence[QueryRewriter] | None = None,
+    reranker: Reranker | None = None,
     tracer_provider: TracerProvider | None = None,
 ) -> FastAPI:
     """The EchoLens API. Providers default to the configured ones; tests pass fakes. Traces
@@ -301,6 +305,7 @@ def create_app(
     embedder = embedder or build_embedder(settings)
     generators = generators or build_generators(settings)
     rewriters = rewriters or build_rewriters(settings)
+    reranker = reranker or build_reranker(settings)
     youtube = youtube or YtDlpResolver(max_duration_seconds=settings.max_video_seconds)
     owned_tracer_provider = None
     if tracer_provider is None:
@@ -518,11 +523,10 @@ def create_app(
         events = asking.ask_streaming(
             question,
             sources=functools.partial(ingestion.get_cited_sources, _pool(request)),
-            embedder=embedder,
-            index=request.app.state.index,
+            retriever=Retriever.configured(
+                settings, embedder=embedder, index=request.app.state.index, reranker=reranker
+            ),
             generators=generators,
-            top_k=settings.ask_top_k,
-            min_score=settings.ask_min_score,
             source_ids=source_ids,
             history=_recent_turns(body.history, settings.ask_history_turns),
             rewriters=rewriters,
@@ -538,7 +542,7 @@ def create_app(
             async for event in events:
                 if isinstance(event, asking.Answer):
                     return JSONResponse(AnswerOut.of(event).model_dump(mode="json"))
-        except (EmbeddingError, GenerationError) as exc:
+        except (EmbeddingError, RerankingError, GenerationError) as exc:
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
         raise AssertionError("ask_streaming ends with an Answer")
 

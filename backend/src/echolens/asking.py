@@ -8,8 +8,7 @@ from dataclasses import dataclass
 from opentelemetry.trace import Span, Tracer
 
 from echolens import telemetry
-from echolens.chunk_index import ChunkIndex, ScoredChunk
-from echolens.embedding import Embedder
+from echolens.chunk_index import ScoredChunk
 from echolens.generation import (
     AnswerCutOff,
     AnswerGenerator,
@@ -24,6 +23,7 @@ from echolens.providers import (
     first_available,
     stream_first_available,
 )
+from echolens.retrieval import Retriever
 from echolens.rewriting import ConversationTurn, QueryRewriter
 from echolens.sources import SourceKind
 from echolens.telemetry import record_served_by, stage
@@ -73,21 +73,6 @@ class AnswerDelta:
 SourceLookup = Callable[[set[uuid.UUID]], Awaitable[dict[uuid.UUID, CitedSource]]]
 
 
-async def retrieve(
-    query: str,
-    *,
-    embedder: Embedder,
-    index: ChunkIndex,
-    top_k: int,
-    min_score: float,
-    source_ids: set[uuid.UUID] | None = None,
-) -> list[ScoredChunk]:
-    """The chunks most similar to the query, best first: at most `top_k`, none scoring
-    below `min_score`; from the given Sources only, or from all when `source_ids` is None."""
-    hits = await index.search(await embedder.embed_query(query), limit=top_k, source_ids=source_ids)
-    return [h for h in hits if h.score >= min_score]
-
-
 def _not_found(rewritten_query: str | None, served_by: ServedBy | None = None) -> Answer:
     return Answer(
         found=False,
@@ -102,11 +87,8 @@ async def ask_streaming(
     question: str,
     *,
     sources: SourceLookup,
-    embedder: Embedder,
-    index: ChunkIndex,
+    retriever: Retriever,
     generators: Sequence[AnswerGenerator],
-    top_k: int,
-    min_score: float,
     source_ids: set[uuid.UUID] | None = None,
     history: Sequence[ConversationTurn] = (),
     rewriters: Sequence[QueryRewriter],
@@ -122,7 +104,7 @@ async def ask_streaming(
     its text replaces any pieces streamed before.
 
     Each question is traced with `tracer`: an `ask` span, with a child span per stage
-    (rewrite, retrieve, generate) naming the provider that served it."""
+    (rewrite, retrieve, rerank, generate) naming the provider that served it."""
     tracer = tracer or telemetry.tracer(None)
     with stage(tracer, "ask") as root:
         # Closed with the outer generator (a client that stopped reading), so the stage
@@ -130,11 +112,8 @@ async def ask_streaming(
         events = _ask(
             question,
             sources=sources,
-            embedder=embedder,
-            index=index,
+            retriever=retriever,
             generators=generators,
-            top_k=top_k,
-            min_score=min_score,
             source_ids=source_ids,
             history=history,
             rewriters=rewriters,
@@ -152,11 +131,8 @@ async def _ask(
     question: str,
     *,
     sources: SourceLookup,
-    embedder: Embedder,
-    index: ChunkIndex,
+    retriever: Retriever,
     generators: Sequence[AnswerGenerator],
-    top_k: int,
-    min_score: float,
     source_ids: set[uuid.UUID] | None,
     history: Sequence[ConversationTurn],
     rewriters: Sequence[QueryRewriter],
@@ -178,21 +154,20 @@ async def _ask(
             record_served_by(span, served_by)
         question = rewritten_query
     with stage(tracer, "retrieve", root) as span:
-        hits = await retrieve(
-            question,
-            embedder=embedder,
-            index=index,
-            top_k=top_k,
-            min_score=min_score,
-            source_ids=source_ids,
-        )
+        hits = await retriever.search(question, source_ids=source_ids)
         found = await sources({h.source_id for h in hits})
         # A Source deleted after indexing is missing; its chunks are no longer evidence.
-        retrieved: dict[int, tuple[ScoredChunk, CitedSource]] = {
-            number: (hit, found[hit.source_id])
-            for number, hit in enumerate((h for h in hits if h.source_id in found), start=1)
-        }
-        span.set_attribute("echolens.retrieved_chunks", len(retrieved))
+        hits = [h for h in hits if h.source_id in found]
+        span.set_attribute("echolens.retrieved_chunks", len(hits))
+    if hits and retriever.reranker is not None:
+        with stage(tracer, "rerank", root) as span:
+            record_served_by(span, retriever.reranker.served_by)
+            hits = await retriever.rerank(question, hits)
+    else:
+        hits = await retriever.rerank(question, hits)  # the first top_k
+    retrieved: dict[int, tuple[ScoredChunk, CitedSource]] = {
+        number: (hit, found[hit.source_id]) for number, hit in enumerate(hits, start=1)
+    }
     if not retrieved:
         yield _not_found(rewritten_query)
         return

@@ -33,6 +33,9 @@ from echolens.evaluation.reports import (
 from echolens.evaluation.retrieval import evaluate_retrieval, gate_failures
 from echolens.generation import GenerationError
 from echolens.generators import build_generators, build_rewriters, chat_clients
+from echolens.rerankers import build_reranker
+from echolens.reranking import RerankingError
+from echolens.retrieval import Retriever
 
 DEFAULT_GOLDEN_SET = Path("eval/seed/golden.json")
 
@@ -66,6 +69,16 @@ def _golden_and_retrieval_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--golden", type=Path, help=f"default: {DEFAULT_GOLDEN_SET}")
     parser.add_argument("--top-k", type=int, help="default: ECHOLENS_ASK_TOP_K")
     parser.add_argument("--min-score", type=float, help="default: ECHOLENS_ASK_MIN_SCORE")
+    parser.add_argument(
+        "--retrieval",
+        choices=["dense", "hybrid"],
+        help="search by meaning only, or by meaning and exact terms (default: ECHOLENS_RETRIEVAL)",
+    )
+    parser.add_argument(
+        "--reranker",
+        choices=["local", "none"],
+        help="rerank the candidates found, or not (default: ECHOLENS_RERANKER)",
+    )
     parser.add_argument("--label", help="the configuration's name in reports")
     parser.add_argument("--out", type=Path, help="save the report (JSON) here")
 
@@ -79,7 +92,7 @@ async def run(args: argparse.Namespace, settings: Settings) -> int:
         if args.eval_command == "draft":
             return await _draft(args, settings)
         return await _evaluate(args, settings)
-    except (GoldenSetError, EmbeddingError, GenerationError) as exc:
+    except (GoldenSetError, EmbeddingError, RerankingError, GenerationError) as exc:
         print(f"Evaluation failed: {exc}")
         return 1
 
@@ -90,20 +103,28 @@ async def _evaluate(args: argparse.Namespace, settings: Settings) -> int:
     if top_k < 1:
         raise GoldenSetError("--top-k must be at least 1.")
     min_score = settings.ask_min_score if args.min_score is None else args.min_score
-    label = args.label or f"{_embedding_model(settings)}, top {top_k}"
+    chosen = {"retrieval": args.retrieval, "reranker": args.reranker}
+    settings = settings.model_copy(
+        update={
+            "ask_top_k": top_k,
+            "ask_min_score": min_score,
+            **{k: v for k, v in chosen.items() if v is not None},
+        }
+    )
+    reranked = ", reranked" if settings.reranker != "none" else ""
+    label = args.label or (
+        f"{_embedding_model(settings)}, {settings.retrieval}{reranked}, top {top_k}"
+    )
     embedder = build_embedder(settings)
     # Its own collection per embedding model: evaluating never touches the archive's index.
     index = ChunkIndex(url=settings.qdrant_url, collection=_eval_collection(settings))
+    retriever = Retriever.configured(
+        settings, embedder=embedder, index=index, reranker=build_reranker(settings)
+    )
     try:
+        await index.drop()  # indexed afresh, as this EchoLens indexes
         if args.eval_command == "retrieval":
-            report = await evaluate_retrieval(
-                golden,
-                embedder=embedder,
-                index=index,
-                top_k=top_k,
-                min_score=min_score,
-                label=label,
-            )
+            report = await evaluate_retrieval(golden, retriever=retriever, label=label)
             print(comparison_table([report_data(report)]), end="")
             for result in report.results:
                 if result.reciprocal_rank == 0:
@@ -123,13 +144,10 @@ async def _evaluate(args: argparse.Namespace, settings: Settings) -> int:
         clients = chat_clients(settings)
         answers = await evaluate_answers(
             golden,
-            embedder=embedder,
-            index=index,
+            retriever=retriever,
             generators=build_generators(settings),
             rewriters=build_rewriters(settings),
             judges=[ChatAnswerJudge(c) for c in clients],
-            top_k=top_k,
-            min_score=min_score,
             label=label,
         )
         print(comparison_table([report_data(answers)]), end="")

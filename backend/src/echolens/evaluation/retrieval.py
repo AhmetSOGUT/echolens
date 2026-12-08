@@ -1,7 +1,7 @@
 """Retrieval-only evaluation: no language model is asked, so it is cheap enough for CI.
 
 For each reviewed golden question, the corpus is searched exactly as Ask searches the
-archive (`asking.retrieve`), and the chunks found are compared with the expected passages:
+archive (with a `Retriever`), and the chunks found are compared with the expected passages:
 
 - Recall@k: the share of a question's expected passages that a chunk among the first k
   retrieved overlaps, averaged over the questions.
@@ -12,11 +12,11 @@ archive (`asking.retrieve`), and the chunks found are compared with the expected
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from echolens.asking import retrieve
 from echolens.chunk_index import ChunkIndex, ScoredChunk
 from echolens.chunking import chunk_transcript
 from echolens.embedding import Embedder
 from echolens.evaluation.golden import Corpus, ExpectedPassage, GoldenQuestion, GoldenSet
+from echolens.retrieval import Retriever
 
 # Recall is measured at these k (those below `top_k`) and at `top_k`.
 RECALL_KS = (1, 3, 5)
@@ -64,25 +64,18 @@ async def index_corpus(corpus: Corpus, *, embedder: Embedder, index: ChunkIndex)
 async def evaluate_retrieval(
     golden: GoldenSet,
     *,
-    embedder: Embedder,
-    index: ChunkIndex,
-    top_k: int,
-    min_score: float,
+    retriever: Retriever,
     label: str,
 ) -> RetrievalReport:
     """Index the golden set's corpus, then score retrieval for each reviewed question."""
-    await index_corpus(golden.corpus, embedder=embedder, index=index)
+    await index_corpus(golden.corpus, embedder=retriever.embedder, index=retriever.index)
     keys = golden.corpus.keys_by_id()
-    cut_offs = recall_ks(top_k)
+    cut_offs = recall_ks(retriever.top_k)
     reviewed = [q for q in golden.questions if q.reviewed]
     results = []
     for question in reviewed:
-        hits = await retrieve(
+        hits = await retriever.retrieve(
             question.query,
-            embedder=embedder,
-            index=index,
-            top_k=top_k,
-            min_score=min_score,
             source_ids=set(keys),  # only this corpus, whatever else the index holds
         )
         results.append(
@@ -93,8 +86,8 @@ async def evaluate_retrieval(
     count = len(results)
     return RetrievalReport(
         label=label,
-        top_k=top_k,
-        min_score=min_score,
+        top_k=retriever.top_k,
+        min_score=retriever.min_score,
         questions=count,
         skipped=len(golden.questions) - count,
         recall_at={k: mean([r.recall_at[k] for r in results]) for k in cut_offs},

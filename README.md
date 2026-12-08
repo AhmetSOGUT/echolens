@@ -27,12 +27,12 @@ docker compose run --rm worker echolens download-models  # the profile's models,
 
 Setup detects your NVIDIA GPU and its VRAM, your RAM and CPU, and recommends a **Hardware Profile**, saying why. Accept it with Enter or pick another:
 
-| Profile | For | Transcription | Embeddings | Answers | Downloads |
-|---|---|---|---|---|---|
-| `cloud-free` | little RAM or an old CPU | Groq | Gemini | Groq → Gemini → OpenRouter | none |
-| `cpu-lite` | no NVIDIA GPU, 8 GB RAM, 4+ cores | Whisper `small` on the CPU | local bge-m3 | Groq → Gemini → OpenRouter | ~2.7 GB |
-| `gpu-4gb` | an NVIDIA GPU with 4 GB of VRAM | Groq → Whisper `large-v3-turbo` on the GPU | local bge-m3 | Groq → Gemini → OpenRouter | ~4 GB |
-| `gpu-8gb+` | an NVIDIA GPU with 8 GB of VRAM or more | Whisper `large-v3` on the GPU | local bge-m3 | Qwen 2.5 7B via [Ollama](https://ollama.com), fully offline | ~10 GB |
+| Profile | For | Transcription | Embeddings | Reranking | Answers | Downloads |
+|---|---|---|---|---|---|---|
+| `cloud-free` | little RAM or an old CPU | Groq | Gemini | none | Groq → Gemini → OpenRouter | none |
+| `cpu-lite` | no NVIDIA GPU, 8 GB RAM, 4+ cores | Whisper `small` on the CPU | local bge-m3 | local bge-reranker-v2-m3 | Groq → Gemini → OpenRouter | ~3.3 GB |
+| `gpu-4gb` | an NVIDIA GPU with 4 GB of VRAM | Groq → Whisper `large-v3-turbo` on the GPU | local bge-m3 | local bge-reranker-v2-m3 | Groq → Gemini → OpenRouter | ~4.6 GB |
+| `gpu-8gb+` | an NVIDIA GPU with 8 GB of VRAM or more | Whisper `large-v3` on the GPU | local bge-m3 | local bge-reranker-v2-m3 | Qwen 2.5 7B via [Ollama](https://ollama.com), fully offline | ~10.6 GB |
 
 Setup writes the profile's provider chains to `.env`, where you can edit them later, asks only for the free API keys the profile uses (with where to get each), and warns when a profile can send your content to free tiers that may use it for training (Gemini, OpenRouter). The GPU profiles also point Docker Compose at `docker-compose.gpu.yml`, which gives the worker the GPU. Without Docker, plain `uv run echolens setup` downloads the models right away (with the `local` extra installed).
 
@@ -54,7 +54,9 @@ Each video's license is checked when it is ingested (YouTube sets licenses per v
 
 Without setup, transcription runs locally with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (the model is downloaded on first use). To use Groq's free Whisper API instead, copy `.env.example` to `.env` and set `ECHOLENS_TRANSCRIPTION_CHAIN=groq,faster-whisper` and `ECHOLENS_GROQ_API_KEY`.
 
-Each capability is served by a **provider chain**, tried in order. When a provider hits its rate limit or quota, is overloaded, or has no API key, the next one takes over, and every answer says which provider and model wrote it. Answers, follow-up rewriting and speaker names use `ECHOLENS_GENERATION_CHAIN` (default `groq,gemini,openrouter`; `ollama` is a local option): set a free key for any of them (`ECHOLENS_GROQ_API_KEY`, `ECHOLENS_GEMINI_API_KEY`, `ECHOLENS_OPENROUTER_API_KEY`) and the others are skipped. When every provider is unavailable, the error says why for each, and when its limit resets if it says. Embeddings are not a chain: each model has its own vector space, so `ECHOLENS_EMBEDDER` picks one (`local` bge-m3 or `gemini`). See [ADR 0003](docs/adr/0003-provider-chains.md).
+Each capability is served by a **provider chain**, tried in order. When a provider hits its rate limit or quota, is overloaded, or has no API key, the next one takes over, and every answer says which provider and model wrote it. Answers, follow-up rewriting and speaker names use `ECHOLENS_GENERATION_CHAIN` (default `groq,gemini,openrouter`; `ollama` is a local option): set a free key for any of them (`ECHOLENS_GROQ_API_KEY`, `ECHOLENS_GEMINI_API_KEY`, `ECHOLENS_OPENROUTER_API_KEY`) and the others are skipped. When every provider is unavailable, the error says why for each, and when its limit resets if it says. Embeddings are not a chain: each model has its own vector space, so `ECHOLENS_EMBEDDER` picks one (`local` bge-m3 or `gemini`); after switching, `echolens reindex` re-embeds the archive from its stored transcripts. See [ADR 0003](docs/adr/0003-provider-chains.md).
+
+Search is **hybrid**: it finds exact terms (names, acronyms, version numbers) as well as meaning, by fusing a dense (bge-m3) and a sparse (BM25-style) ranking in Qdrant with Reciprocal Rank Fusion, then reranking the candidates with `bge-reranker-v2-m3`. An archive indexed by an earlier version is searched by meaning only until `docker compose run --rm worker echolens reindex` rebuilds its index. See [ADR 0006](docs/adr/0006-hybrid-search-and-reranking.md) for the measurements.
 
 | Service | URL |
 |---|---|

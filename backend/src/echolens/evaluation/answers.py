@@ -8,14 +8,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from echolens.asking import Answer, AnswerDelta, ask_streaming
-from echolens.chunk_index import ChunkIndex
-from echolens.embedding import Embedder, EmbeddingError
+from echolens.embedding import EmbeddingError
 from echolens.evaluation.golden import Corpus, GoldenQuestion, GoldenSet
 from echolens.evaluation.judging import AnswerJudge, Judgement
 from echolens.evaluation.retrieval import index_corpus, mean
 from echolens.generation import AnswerGenerator, GenerationError
 from echolens.ingestion import CitedSource
 from echolens.providers import ProvidersExhausted, first_available
+from echolens.reranking import RerankingError
+from echolens.retrieval import Retriever
 from echolens.rewriting import QueryRewriter
 from echolens.speakers import Speakers
 
@@ -61,18 +62,15 @@ class AnswerReport:
 async def evaluate_answers(
     golden: GoldenSet,
     *,
-    embedder: Embedder,
-    index: ChunkIndex,
+    retriever: Retriever,
     generators: Sequence[AnswerGenerator],
     rewriters: Sequence[QueryRewriter],
     judges: Sequence[AnswerJudge],
-    top_k: int,
-    min_score: float,
     label: str,
 ) -> AnswerReport:
     """Index the corpus, then ask, time and judge each reviewed question. A question whose
     providers all fail is reported with its error, and the evaluation goes on."""
-    await index_corpus(golden.corpus, embedder=embedder, index=index)
+    await index_corpus(golden.corpus, embedder=retriever.embedder, index=retriever.index)
     lookup = _CorpusSources(golden.corpus)
     results = []
     for question in (q for q in golden.questions if q.reviewed):
@@ -83,11 +81,8 @@ async def evaluate_answers(
             async for event in ask_streaming(
                 question.question,
                 sources=lookup,
-                embedder=embedder,
-                index=index,
+                retriever=retriever,
                 generators=generators,
-                top_k=top_k,
-                min_score=min_score,
                 source_ids=lookup.ids,
                 history=question.history,
                 rewriters=rewriters,
@@ -96,7 +91,7 @@ async def evaluate_answers(
                     first_token = time.perf_counter() - started
                 elif isinstance(event, Answer):
                     answer = event
-        except (EmbeddingError, GenerationError) as exc:
+        except (EmbeddingError, RerankingError, GenerationError) as exc:
             results.append(_failed(question, str(exc), time.perf_counter() - started))
             continue
         if answer is None:

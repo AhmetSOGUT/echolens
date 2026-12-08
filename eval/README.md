@@ -77,10 +77,12 @@ uv run echolens eval answers --golden ../eval/seed/golden.json --out answers.jso
 # Draft candidate questions (here 5 per Source, in Turkish) for a human to review.
 uv run echolens eval draft --corpus ../eval/seed/corpus.json --per-source 5 --language tr --out candidates.json
 
-# Compare saved reports, e.g. across retrieval configurations, as a Markdown table. Today a
-# configuration is the embedder (ECHOLENS_EMBEDDER), --top-k and --min-score; hybrid search
-# and reranking (#18) will add more.
-uv run echolens eval compare top5.json top8.json
+# Compare saved reports, e.g. across retrieval configurations, as a Markdown table. A
+# configuration is the embedder (ECHOLENS_EMBEDDER), --retrieval (dense or hybrid),
+# --reranker (local or none), --top-k and --min-score.
+uv run echolens eval retrieval --retrieval dense --reranker none --out dense.json
+uv run echolens eval retrieval --retrieval hybrid --reranker local --out reranked.json
+uv run echolens eval compare dense.json reranked.json
 ```
 
 - **Recall@k**: the share of a question's expected passages found among the first k chunks,
@@ -93,9 +95,23 @@ uv run echolens eval compare top5.json top8.json
   under Errors and left out of the averages; an answer no judge was available for counts as
   answered but under Not judged, and is left out of faithfulness and relevance.
 
-The search runs with `ECHOLENS_ASK_TOP_K` and `ECHOLENS_ASK_MIN_SCORE` unless `--top-k` and
-`--min-score` say otherwise, and in a Qdrant collection of its own per embedding model
-(`echolens_eval_<model>`), so it never touches the archive's index.
+The search runs with `ECHOLENS_RETRIEVAL`, `ECHOLENS_RERANKER`, `ECHOLENS_ASK_TOP_K` and
+`ECHOLENS_ASK_MIN_SCORE` unless `--retrieval`, `--reranker`, `--top-k` and `--min-score` say
+otherwise, and in a Qdrant collection of its own per embedding model
+(`echolens_eval_<model>`), rebuilt on each run, so it never touches the archive's index.
+
+## Results
+
+`results/` keeps the reports behind the retrieval decisions; [ADR
+0006](../docs/adr/0006-hybrid-search-and-reranking.md) compares them (dense, hybrid at three
+sparse weights, reranked, and the Gemini configurations the CI gate uses). The local models
+run inside Docker:
+
+```sh
+docker compose run --rm -v "$PWD/eval:/eval" worker echolens eval retrieval \
+  --golden /eval/seed/golden.json --top-k 8 --min-score 0 --retrieval hybrid --reranker local \
+  --out /eval/results/bge-m3-hybrid-reranked.json
+```
 
 ## CI
 

@@ -1,7 +1,11 @@
 name: CI
 
 on:
+  # Branches are tested through their pull requests, main after each merge: a push to a
+  # branch with an open pull request would otherwise run everything twice at once, and the
+  # retrieval gate's two runs would share Gemini's per-minute free-tier limit.
   push:
+    branches: [main]
   pull_request:
 
 concurrency:
@@ -59,6 +63,8 @@ jobs:
       # GEMINI_API_KEY secret (absent in forks' pull requests: the gate is then skipped).
       # The search settings are pinned, so the gate doesn't move with the app's defaults;
       # min-score 0 measures ranking alone (the default threshold was tuned for bge-m3).
+      # Hybrid search without reranking: cloud-free's configuration, which pairs with Gemini
+      # embeddings; the reranker is a local model (docs/adr/0006).
       - name: Retrieval quality gate
         env:
           ECHOLENS_EMBEDDER: gemini
@@ -73,7 +79,8 @@ jobs:
             exit 0
           fi
           uv run echolens eval retrieval --golden ../eval/seed/golden.json \
-            --top-k "$TOP_K" --min-score 0 --recall-k "$RECALL_K" \
+            --top-k "$TOP_K" --min-score 0 --retrieval hybrid --reranker none \
+            --recall-k "$RECALL_K" \
             --min-recall "$MIN_RECALL" --min-mrr "$MIN_MRR" --out retrieval-report.json
       - name: Upload the retrieval report
         if: always()

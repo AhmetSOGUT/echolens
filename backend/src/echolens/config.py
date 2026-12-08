@@ -75,6 +75,17 @@ class Settings(BaseSettings):
     embedding_model: str = "BAAI/bge-m3"
     gemini_embedding_model: str = "gemini-embedding-001"
     model_cache_dir: Path | None = None  # where local models are downloaded; Docker: /models
+    # "hybrid": by meaning (dense vectors) and exact terms (sparse, BM25-style vectors),
+    # fused with Reciprocal Rank Fusion; "dense": by meaning only.
+    retrieval: Literal["dense", "hybrid"] = "hybrid"
+    # The exact-term ranking's weight in the fusion, the meaning ranking's being 1.
+    sparse_weight: float = 0.3
+    # "local": a cross-encoder (`reranker_model`) rescores the best `rerank_candidates`
+    # retrieved chunks and keeps the `ask_top_k` best; "none": they are kept as retrieved.
+    reranker: Literal["local", "none"] = "local"
+    # bge-reranker-v2-m3 quantized to 8-bit: 0.57 GB rather than 2.27, and faster on a CPU.
+    reranker_model: str = "BAAI/bge-reranker-v2-m3-int8"
+    rerank_candidates: int = 20
     ask_top_k: int = 8
     ask_min_score: float = 0.4  # bge-m3 cosine similarity below this counts as irrelevant
     # How many of the conversation's last turns a follow-up is rewritten with.

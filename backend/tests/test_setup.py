@@ -117,22 +117,28 @@ def test_enter_accepts_the_recommended_profile_and_writes_its_provider_chains(
 
 
 @pytest.mark.parametrize(
-    ("profile", "transcription", "embedder", "generation"),
+    ("profile", "transcription", "embedder", "reranker", "generation"),
     [
-        ("cloud-free", "groq", "gemini", "groq,gemini,openrouter"),
-        ("cpu-lite", "faster-whisper", "local", "groq,gemini,openrouter"),
-        ("gpu-4gb", "groq,faster-whisper", "local", "groq,gemini,openrouter"),
-        ("gpu-8gb+", "faster-whisper", "local", "ollama"),
+        ("cloud-free", "groq", "gemini", "none", "groq,gemini,openrouter"),
+        ("cpu-lite", "faster-whisper", "local", "local", "groq,gemini,openrouter"),
+        ("gpu-4gb", "groq,faster-whisper", "local", "local", "groq,gemini,openrouter"),
+        ("gpu-8gb+", "faster-whisper", "local", "local", "ollama"),
     ],
 )
 def test_each_profile_writes_its_provider_chains(
-    profile: str, transcription: str, embedder: str, generation: str, tmp_path: Path
+    profile: str,
+    transcription: str,
+    embedder: str,
+    reranker: str,
+    generation: str,
+    tmp_path: Path,
 ) -> None:
     _setup(RTX_4070_DESKTOP, tmp_path / ".env", [profile])
 
     config = _config(tmp_path / ".env")
     assert config["ECHOLENS_TRANSCRIPTION_CHAIN"] == transcription
     assert config["ECHOLENS_EMBEDDER"] == embedder
+    assert config["ECHOLENS_RERANKER"] == reranker
     assert config["ECHOLENS_GENERATION_CHAIN"] == generation
 
 
@@ -197,13 +203,18 @@ def test_setup_keeps_the_config_file_s_other_settings_and_comments(tmp_path: Pat
         ("cloud-free", []),
         (
             "cpu-lite",
-            [ModelDownload("whisper", "small"), ModelDownload("embedding", "BAAI/bge-m3")],
+            [
+                ModelDownload("whisper", "small"),
+                ModelDownload("embedding", "BAAI/bge-m3"),
+                ModelDownload("reranker", "BAAI/bge-reranker-v2-m3-int8"),
+            ],
         ),
         (
             "gpu-4gb",
             [
                 ModelDownload("whisper", "large-v3-turbo"),
                 ModelDownload("embedding", "BAAI/bge-m3"),
+                ModelDownload("reranker", "BAAI/bge-reranker-v2-m3-int8"),
             ],
         ),
         (
@@ -211,6 +222,7 @@ def test_setup_keeps_the_config_file_s_other_settings_and_comments(tmp_path: Pat
             [
                 ModelDownload("whisper", "large-v3"),
                 ModelDownload("embedding", "BAAI/bge-m3"),
+                ModelDownload("reranker", "BAAI/bge-reranker-v2-m3-int8"),
                 ModelDownload("ollama", "qwen2.5:7b"),
             ],
         ),
@@ -235,6 +247,7 @@ def test_the_shell_s_settings_do_not_change_the_profile_s_download_set(
     assert downloader.downloaded == [
         ModelDownload("whisper", "small"),
         ModelDownload("embedding", "BAAI/bge-m3"),
+        ModelDownload("reranker", "BAAI/bge-reranker-v2-m3-int8"),
     ]
 
 
@@ -263,7 +276,10 @@ def test_a_failed_download_is_reported_and_the_rest_continue(tmp_path: Path) -> 
     console, downloader = FakeConsole(["cpu-lite"]), FailingWhisper()
     run_setup(OFFICE_LAPTOP, console, env_file=tmp_path / ".env", downloader=downloader)
 
-    assert downloader.downloaded == [ModelDownload("embedding", "BAAI/bge-m3")]
+    assert downloader.downloaded == [
+        ModelDownload("embedding", "BAAI/bge-m3"),
+        ModelDownload("reranker", "BAAI/bge-reranker-v2-m3-int8"),
+    ]
     assert "faster-whisper is not installed." in console.output
     assert _config(tmp_path / ".env")["ECHOLENS_HARDWARE_PROFILE"] == "cpu-lite"
 
@@ -336,7 +352,7 @@ def test_a_fully_local_profile_shows_no_privacy_warning(tmp_path: Path) -> None:
     assert "training" not in console.output
 
 
-def test_a_profile_that_switches_the_embedder_warns_that_sources_need_re_ingesting(
+def test_a_profile_that_switches_the_embedder_warns_that_sources_need_reindexing(
     tmp_path: Path,
 ) -> None:
     env_file = tmp_path / ".env"
@@ -344,12 +360,12 @@ def test_a_profile_that_switches_the_embedder_warns_that_sources_need_re_ingesti
 
     console, _ = _setup(OLD_NETBOOK, env_file)
 
-    assert "re-ingest" in console.output
+    assert "echolens reindex" in console.output
 
 
-def test_a_profile_that_keeps_the_embedder_does_not_warn_about_re_ingesting(
+def test_a_profile_that_keeps_the_embedder_does_not_warn_about_reindexing(
     tmp_path: Path,
 ) -> None:
     console, _ = _setup(GTX_1650_LAPTOP, tmp_path / ".env")
 
-    assert "re-ingest" not in console.output
+    assert "reindex" not in console.output

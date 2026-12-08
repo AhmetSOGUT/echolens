@@ -310,6 +310,28 @@ class NotRetryable(Exception):
     """The Source's ingestion can't be retried. The message says why."""
 
 
+async def reindex(pool: asyncpg.Pool, index: ChunkIndex, embedder: Embedder) -> int:
+    """Rebuild the index from the stored transcripts, with `embedder`: after switching
+    embedding models, or to add what an index built by an older EchoLens lacks (hybrid
+    search's sparse vectors). Nothing is transcribed again. Searches find less until it
+    finishes; run it again if it fails. Only ready Sources are indexed: a failed one stays
+    unsearchable until it is retried. The number of Sources indexed."""
+    source_ids = [
+        row["source_id"]
+        for row in await pool.fetch(
+            "SELECT DISTINCT ON (source_id) source_id, status FROM ingestion_jobs "
+            "ORDER BY source_id, created_at DESC"
+        )
+        if row["status"] == "ready"
+    ]
+    await index.drop()
+    for source_id in source_ids:
+        chunks = chunk_transcript(await get_segments(pool, source_id))
+        vectors = await embedder.embed_documents([c.text for c in chunks]) if chunks else []
+        await index.replace_source(source_id, chunks, vectors)
+    return len(source_ids)
+
+
 async def fail_job(pool: asyncpg.Pool, job_id: uuid.UUID, error: str) -> None:
     """End a job as failed. Its media stays, so the job can be retried (`retry_source`)."""
     row = await pool.fetchrow(
