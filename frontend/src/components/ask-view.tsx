@@ -442,7 +442,6 @@ function CitationHeader({
             {span}
           </Link>
         )}
-        <span className="text-xs text-fg-muted">score {c.score.toFixed(2)}</span>
       </span>
     </div>
   );
