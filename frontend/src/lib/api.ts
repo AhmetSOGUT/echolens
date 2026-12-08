@@ -87,7 +87,7 @@ export type Citation = {
   end_seconds: number;
   /** In the Source's language. */
   quote: string;
-  /** Into the question's language; null when the quote is already in it. */
+  /** Into the question's language; null when the quote is already in it, or untranslated. */
   translated_quote: string | null;
   score: number;
 };

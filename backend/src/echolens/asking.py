@@ -9,7 +9,7 @@ import asyncpg
 from echolens import ingestion
 from echolens.chunk_index import ChunkIndex, ScoredChunk
 from echolens.embedding import Embedder
-from echolens.generation import AnswerGenerator, AnswerReader, CitableChunk
+from echolens.generation import AnswerCutOff, AnswerGenerator, AnswerReader, CitableChunk
 from echolens.ingestion import CitedSource
 from echolens.sources import SourceKind
 
@@ -29,7 +29,8 @@ class Citation:
     start_seconds: float
     end_seconds: float
     quote: str  # in the Source's language
-    translated_quote: str | None  # into the question's language; None when already in it
+    # Into the question's language; None when already in it, or left untranslated.
+    translated_quote: str | None
     score: float
 
 
@@ -97,10 +98,16 @@ async def ask_streaming(
         for number, (hit, source) in retrieved.items()
     ]
     reader = AnswerReader(passages)
-    async for piece in generator.stream(question, passages):
-        if shown := reader.feed(piece):
-            yield AnswerDelta(shown)
-    generated = reader.finish()
+    try:
+        async for piece in generator.stream(question, passages):
+            if shown := reader.feed(piece):
+                yield AnswerDelta(shown)
+    except AnswerCutOff:
+        if not reader.answer_complete:
+            raise
+        generated = reader.finish(cut_off=True)  # only translations were cut off
+    else:
+        generated = reader.finish()
     if not generated.found:
         yield _NOT_FOUND_ANSWER
         return

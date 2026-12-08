@@ -47,7 +47,8 @@ class GeneratedAnswer:
     """`found` is False when the passages don't answer the question; then `cited` is empty.
     `cited` lists the passage numbers in the order the answer first cites them.
     `translations` holds, by passage number, the cited passages translated into the
-    question's language; a passage already in that language has none."""
+    question's language: none for a passage already in that language, nor for one the
+    generator left untranslated."""
 
     found: bool
     text: str
@@ -55,11 +56,16 @@ class GeneratedAnswer:
     translations: dict[int, str] = field(default_factory=dict)
 
 
-_NOT_FOUND = GeneratedAnswer(found=False, text="", cited=[])
+def _not_found() -> GeneratedAnswer:
+    return GeneratedAnswer(found=False, text="", cited=[])
 
 
 class GenerationError(Exception):
     """Generation failed for a reason worth showing to the user."""
+
+
+class AnswerCutOff(GenerationError):
+    """The reply stopped at the generator's length limit, before it was complete."""
 
 
 class AnswerGenerator(Protocol):
@@ -71,7 +77,10 @@ class AnswerGenerator(Protocol):
 
 _MARKER = re.compile(r"\[(\d+)\]")
 _PARTIAL_MARKER = re.compile(r"\[\d*$")
-_TRANSLATION = re.compile(r"^\s*\[(\d+)\][ \t]*", re.MULTILINE)
+# Models decorate the TRANSLATIONS line: "--- Translations ---", "**---TRANSLATIONS---**".
+_SEPARATOR = re.compile(r"[*_ \t]*-{2,}[ \t]*translations[ \t]*-{2,}[*_ \t]*", re.IGNORECASE)
+_PARTIAL_SEPARATOR = re.compile(r"[*_ \t]*-+[ \t]*([a-z]*)[ \t]*-*[*_ \t]*$", re.IGNORECASE)
+_TRANSLATION_ENTRY = re.compile(r"^[ \t]*\[(\d+)\]:?[ \t]*", re.MULTILINE)
 
 
 class AnswerReader:
@@ -91,6 +100,11 @@ class AnswerReader:
         self._shown: list[str] = []
         self._translations: str | None = None  # the reply after TRANSLATIONS, once it starts
 
+    @property
+    def answer_complete(self) -> bool:
+        """Whether the answer has ended and only its translations are still to come."""
+        return self._translations is not None
+
     def feed(self, piece: str) -> str:
         if self._translations is not None:
             self._translations += piece
@@ -100,25 +114,27 @@ class AnswerReader:
             self._pending = self._pending.lstrip()
             if NO_ANSWER.startswith(_as_no_answer(self._pending)):
                 return ""  # may still be NO_ANSWER: show nothing yet
-        if (start := self._pending.find(TRANSLATIONS)) != -1:
-            self._translations = self._pending[start + len(TRANSLATIONS) :]
-            self._pending = self._pending[:start]
-        cut = min(_partial_marker_start(self._pending), _partial_start(self._pending))
+        if separator := _SEPARATOR.search(self._pending):
+            self._translations = self._pending[separator.end() :]
+            self._pending = self._pending[: separator.start()]
+        cut = min(_partial_marker_start(self._pending), _partial_separator_start(self._pending))
         ready, self._pending = self._pending[:cut], self._pending[cut:]
         return self._show(ready)
 
-    def finish(self) -> GeneratedAnswer:
+    def finish(self, *, cut_off: bool = False) -> GeneratedAnswer:
+        """The answer. After an `AnswerCutOff` while translating, pass `cut_off`: the last
+        translation may be incomplete and is left out."""
         if not self._shown and _as_no_answer(self._pending) == NO_ANSWER:
-            return _NOT_FOUND
+            return _not_found()
         self._show(self._pending)
         self._pending = ""
         text = "".join(self._shown).strip()
         cited = list(dict.fromkeys(int(n) for n in _MARKER.findall(text)))
         if not text or not cited:
-            return _NOT_FOUND
-        translations = {
-            n: t for n, t in _read_translations(self._translations or "").items() if n in cited
-        }
+            return _not_found()
+        translations = _read_translations(self._translations or "", set(cited))
+        if cut_off and translations:
+            translations.popitem()
         return GeneratedAnswer(found=True, text=text, cited=cited, translations=translations)
 
     def _show(self, text: str) -> str:
@@ -134,20 +150,25 @@ def _partial_marker_start(text: str) -> int:
     return partial.start() if partial else len(text)
 
 
-def _partial_start(text: str) -> int:
-    """Where a beginning of the TRANSLATIONS line at the end of `text` starts; its length
-    when none."""
-    for length in range(min(len(TRANSLATIONS) - 1, len(text)), 0, -1):
-        if text.endswith(TRANSLATIONS[:length]):
-            return len(text) - length
+def _partial_separator_start(text: str) -> int:
+    """Where an unfinished TRANSLATIONS line at the end of `text` may start; its length when
+    none."""
+    partial = _PARTIAL_SEPARATOR.search(text)
+    if partial and "TRANSLATIONS".startswith(partial.group(1).upper()):
+        return partial.start()
     return len(text)
 
 
-def _read_translations(section: str) -> dict[int, str]:
-    """The "[n] <translation>" entries after TRANSLATIONS; a translation may span lines."""
-    parts = _TRANSLATION.split(section)  # [before, n, text, n, text, ...]
-    entries = zip(parts[1::2], parts[2::2], strict=True)
-    return {int(n): t.strip() for n, t in entries if t.strip()}
+def _read_translations(section: str, cited: set[int]) -> dict[int, str]:
+    """The "[n] <translation>" entries after TRANSLATIONS, in order, for the cited passages.
+    A translation may span lines; only a cited passage's marker starts a new entry."""
+    entries = [m for m in _TRANSLATION_ENTRY.finditer(section) if int(m.group(1)) in cited]
+    ends = [m.start() for m in entries[1:]] + [len(section)] if entries else []
+    translations = {
+        int(m.group(1)): section[m.end() : end].strip()
+        for m, end in zip(entries, ends, strict=True)
+    }
+    return {n: t for n, t in translations.items() if t}
 
 
 def _as_no_answer(reply: str) -> str:

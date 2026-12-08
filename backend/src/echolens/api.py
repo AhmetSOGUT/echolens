@@ -183,7 +183,7 @@ class CitationOut(BaseModel):
     start_seconds: float
     end_seconds: float
     quote: str  # in the Source's language
-    # Into the question's language; null when the quote is already in it.
+    # Into the question's language; null when the quote is already in it, or untranslated.
     translated_quote: str | None
     score: float
 

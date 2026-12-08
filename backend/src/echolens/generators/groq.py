@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 
 import httpx
 
-from echolens.generation import REPLY_FORMAT, CitableChunk, GenerationError
+from echolens.generation import REPLY_FORMAT, AnswerCutOff, CitableChunk, GenerationError
 from echolens.speakers import SpeakerExtractionError, Speakers
 from echolens.transcription import format_timestamp
 
@@ -123,7 +123,7 @@ def _delta_content(data: str) -> str:
             raise GenerationError("Groq stopped with an error while answering.")
         [choice] = chunk["choices"]
         if choice.get("finish_reason") == "length":
-            raise GenerationError("Groq's answer was cut off at its length limit.")
+            raise AnswerCutOff("Groq's answer was cut off at its length limit.")
         content = choice["delta"].get("content")
     except (ValueError, LookupError, TypeError, AttributeError) as exc:
         raise GenerationError("Groq returned an unexpected response.") from exc
