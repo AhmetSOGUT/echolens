@@ -8,6 +8,7 @@ from typing import Literal
 
 import pytest
 
+from echolens.archive import FORMAT, VERSION
 from echolens.config import Settings
 from echolens.space import SpaceDeployError, allow_origin, deploy_space
 
@@ -44,8 +45,8 @@ def _bundle(path: Path, embedding_model: str) -> Path:
     with gzip.open(path, "wt", encoding="utf-8") as out:
         header = {
             "record": "header",
-            "format": "echolens-archive",
-            "version": 1,
+            "format": FORMAT,
+            "version": VERSION,
             "embedding_model": embedding_model,
         }
         out.write(json.dumps(header) + "\n")
@@ -58,6 +59,7 @@ def _settings(
     gemini_api_key: str | None = None,
     openrouter_api_key: str | None = None,
     embedder: Literal["local", "gemini"] = "local",
+    example_questions: list[str] | None = None,
 ) -> Settings:
     return Settings(
         _env_file=None,  # type: ignore[call-arg]
@@ -65,6 +67,7 @@ def _settings(
         gemini_api_key=gemini_api_key,
         openrouter_api_key=openrouter_api_key,
         embedder=embedder,
+        example_questions=example_questions or [],
     )
 
 
@@ -169,3 +172,37 @@ def test_the_deployed_frontend_is_allowed_to_call_the_space() -> None:
     allow_origin(spaces, "maintainer/echolens", "https://echolens.vercel.app/")
 
     assert spaces.variables == {"ECHOLENS_CORS_ORIGINS": '["https://echolens.vercel.app"]'}
+
+
+def test_the_demo_suggests_the_configured_example_questions(tmp_path: Path) -> None:
+    spaces = FakeSpaces()
+
+    deploy_space(
+        spaces,
+        "maintainer/echolens",
+        settings=_settings(
+            groq_api_key="k", example_questions=["Hibrit arama nedir?", "What is RAG?"]
+        ),
+        bundle=_bundle(tmp_path / "corpus.jsonl.gz", "BAAI/bge-m3"),
+    )
+
+    assert json.loads(spaces.variables["ECHOLENS_EXAMPLE_QUESTIONS"]) == [
+        "Hibrit arama nedir?",
+        "What is RAG?",
+    ]
+
+
+def test_a_gemini_bundle_without_a_gemini_key_couldnt_be_searched_so_it_isnt_deployed(
+    tmp_path: Path,
+) -> None:
+    spaces = FakeSpaces()
+
+    with pytest.raises(SpaceDeployError, match="Gemini key"):
+        deploy_space(
+            spaces,
+            "maintainer/echolens",
+            settings=_settings(embedder="gemini", groq_api_key="k"),
+            bundle=_bundle(tmp_path / "corpus.jsonl.gz", "gemini-embedding-001"),
+        )
+
+    assert spaces.created == []

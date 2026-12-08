@@ -7,7 +7,8 @@ echolens eval ...          evaluate retrieval and answers on a golden set (see -
 echolens archive export    write the archive (transcripts and index) to a bundle file
 echolens archive import    load a bundle into a new deployment's empty archive
 echolens space deploy      put the public demo's backend and its bundle on a Hugging Face Space
-echolens space allow-origin let the deployed frontend call the Space
+echolens space allow-origin
+                           let the deployed frontend call the Space
 """
 
 import argparse
@@ -94,15 +95,15 @@ def _space(settings: Settings, console: TerminalConsole, args: argparse.Namespac
         if args.space_command == "allow-origin":
             allow_origin(host, args.space, args.origin)
             console.say(f"{args.space} now answers pages from {args.origin}; it restarts.")
-            return 0
-        deploy_space(host, args.space, settings=settings, bundle=args.bundle)
+        else:  # deploy
+            deploy_space(host, args.space, settings=settings, bundle=args.bundle)
+            console.say(
+                f"Deployed to https://huggingface.co/spaces/{args.space}; it builds now, "
+                "which takes about 15 minutes the first time."
+            )
     except SpaceDeployError as exc:
         console.say(f"Not done: {exc}")
         return 1
-    console.say(
-        f"Deployed to https://huggingface.co/spaces/{args.space}; it builds now, which "
-        "takes about 15 minutes the first time."
-    )
     return 0
 
 

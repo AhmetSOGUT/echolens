@@ -247,9 +247,12 @@ write_env HF_TOKEN "$HF_TOKEN"
 step "Your username is in the page's top-right menu (and in huggingface.co/<username>)."
 ask HF_USERNAME "Your Hugging Face username:"
 write_env HF_USERNAME "$HF_USERNAME"
-note "The Space will be $HF_USERNAME/echolens unless you name another one."
-ask DEMO_SPACE "Space (Enter for $HF_USERNAME/echolens):" || true
-[[ -n "${DEMO_SPACE:-}" ]] || DEMO_SPACE="$HF_USERNAME/echolens"
+note "Name the Space as owner/name, e.g. $HF_USERNAME/echolens."
+while :; do
+  ask DEMO_SPACE "Space:"
+  [[ "$DEMO_SPACE" == */* ]] && break
+  warn "Write it as owner/name, e.g. $HF_USERNAME/echolens."
+done
 write_env DEMO_SPACE "$DEMO_SPACE"
 
 # ── 2 ─────────────────────────────────────────────────────────────────────
@@ -289,16 +292,12 @@ write_env DEMO_BUNDLE "$DEMO_BUNDLE"
 bundle_path="$DEMO_BUNDLE"
 [[ "$bundle_path" == /* || "$bundle_path" == [A-Za-z]:* ]] || bundle_path="$(pwd)/$bundle_path"
 warn "The Space is public: anyone can open it and read its files, the bundle included."
-if confirm "Deploy to $DEMO_SPACE now?"; then
-  if run_echolens space deploy "$DEMO_SPACE" --bundle "$bundle_path"; then
-    open_url "https://huggingface.co/spaces/$DEMO_SPACE"
-    note "It builds for about 15 minutes the first time; carry on meanwhile."
-  else
-    SKIPPED+=("deploy: cd backend && uv run echolens space deploy $DEMO_SPACE --bundle <bundle>")
-    warn "The deployment failed (the reason is above). Re-run the wizard once it's fixed."
-  fi
+if confirm "Deploy to $DEMO_SPACE now?"   && run_echolens space deploy "$DEMO_SPACE" --bundle "$bundle_path"; then
+  open_url "https://huggingface.co/spaces/$DEMO_SPACE"
+  note "It builds for about 15 minutes the first time; carry on meanwhile."
 else
-  SKIPPED+=("deploy: cd backend && uv run echolens space deploy $DEMO_SPACE --bundle <bundle>")
+  SKIPPED+=("deploy: cd backend && uv run echolens space deploy $DEMO_SPACE --bundle $bundle_path")
+  warn "Not deployed. Re-run the wizard, or run the command in the summary, once it's fixed."
 fi
 pause
 
@@ -315,20 +314,22 @@ open_url "https://vercel.com/new"
 step "Import the echolens repository (let Vercel's GitHub app see it if asked)."
 step "Root Directory: click 'Edit' and choose frontend. Framework: Next.js."
 step "Environment Variables: add NEXT_PUBLIC_API_URL = $api_url"
-step "Click 'Deploy' and wait for it; then copy the domain it shows (…vercel.app)."
-ask DEMO_FRONTEND_URL "The frontend's address (https://….vercel.app):"
-DEMO_FRONTEND_URL="${DEMO_FRONTEND_URL%/}"
+step "Click 'Deploy' and wait for it. Then open the project's Settings → Domains and copy"
+step "the production domain (e.g. echolens.vercel.app), not a deployment's own address"
+step "(echolens-a1b2c3-you.vercel.app): the Space will answer only that one."
+while :; do
+  ask DEMO_FRONTEND_URL "The production domain:"
+  DEMO_FRONTEND_URL="${DEMO_FRONTEND_URL%/}"
+  [[ -n "$DEMO_FRONTEND_URL" ]] && break
+done
 [[ "$DEMO_FRONTEND_URL" == http* ]] || DEMO_FRONTEND_URL="https://$DEMO_FRONTEND_URL"
 write_env DEMO_FRONTEND_URL "$DEMO_FRONTEND_URL"
 
 # ── 5 ─────────────────────────────────────────────────────────────────────
 stage "Connect them and try it"
 say "The Space's API answers only pages it knows; this tells it the frontend's address."
-if run_echolens space allow-origin "$DEMO_SPACE" "$DEMO_FRONTEND_URL"; then
-  :
-else
-  SKIPPED+=("cd backend && uv run echolens space allow-origin $DEMO_SPACE $DEMO_FRONTEND_URL")
-fi
+note "Changing it restarts the Space (or its build, if it's still building)."
+run_echolens space allow-origin "$DEMO_SPACE" "$DEMO_FRONTEND_URL"   || SKIPPED+=("cd backend && uv run echolens space allow-origin $DEMO_SPACE $DEMO_FRONTEND_URL")
 step "Wait until the Space's page says 'Running' (the logs show its progress)."
 open_url "https://huggingface.co/spaces/$DEMO_SPACE?logs=container"
 pause "Running? Press Enter"
@@ -336,7 +337,9 @@ open_url "$DEMO_FRONTEND_URL"
 step "Ask a Turkish question about one of the English recordings; the answer should cite"
 step "it, and clicking a citation's time should start the video there."
 note "A 'waking up' screen first is normal: a free Space sleeps when nobody uses it."
-pause "Did it answer? Press Enter to finish"
+if ! confirm "Did it answer, with a citation that plays?"; then
+  SKIPPED+=("the live check: see the Space's logs, and the browser console for CORS errors")
+fi
 
 finish
 }

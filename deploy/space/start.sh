@@ -39,7 +39,9 @@ else:
     raise SystemExit("Qdrant didn't start: see /tmp/echolens/qdrant.log")
 EOF
 
-echolens download-models
+# The default models are in the image; this fetches others the Space's variables name. A
+# Hugging Face outage mustn't keep the Space down when the models are already here.
+echolens download-models || echo "Some models couldn't be downloaded; questions may fail."
 echolens archive import demo.jsonl.gz
 
 exec uvicorn echolens.api:create_app --factory --host 0.0.0.0 --port 7860
