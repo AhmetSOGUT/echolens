@@ -14,11 +14,12 @@ Two things don't fit a plain "try the next one" loop:
 
 ## Decision
 
-- A provider is **unavailable** when its rate limit or quota is hit (HTTP 429, OpenRouter's 402), when it is overloaded (HTTP 503), or when it isn't set up (no API key, local model not installed). Each capability's errors have an `…Unavailable` subclass that also inherits `ProviderUnavailable`. Only these move to the next provider. Other errors (a bad request, an unreadable reply, a network failure) stop, as before: another provider would not fix them.
-- Chains are comma-separated settings, tried in order: `ECHOLENS_TRANSCRIPTION_CHAIN` (default `faster-whisper`) and `ECHOLENS_GENERATION_CHAIN` (default `groq,gemini,openrouter`). The generation chain serves answers, follow-up rewriting and speaker names. Groq, Gemini and OpenRouter are all reached through their OpenAI-compatible chat APIs, so they share one client.
+- A provider is **unavailable** when its rate limit or quota is hit (HTTP 429; 402 when out of credits; an error event before any content, which is how OpenRouter's free models report rate limits), when it is overloaded (HTTP 503), or when it isn't set up (no API key, local model not installed). Each capability's errors have an `…Unavailable` subclass that also inherits `ProviderUnavailable`. Only these move to the next provider. Other errors (a bad request, an unreadable reply, a network failure) stop, as before: another provider would not fix them.
+- Chains are comma-separated settings, tried in order: `ECHOLENS_TRANSCRIPTION_CHAIN` (default `faster-whisper`: audio stays on the machine unless the user opts in; the `gpu-4gb` profile's `groq,faster-whisper` is for `echolens setup` (#15) to write) and `ECHOLENS_GENERATION_CHAIN` (default `groq,gemini,openrouter`). The generation chain serves answers, follow-up rewriting and speaker names. Groq, Gemini and OpenRouter are all reached through their OpenAI-compatible chat APIs, so they share one client.
 - An answer's provider serves once its stream yields the first piece. Unavailability after that is an ordinary error.
 - Transcription falls back per recording: a provider that becomes unavailable part-way hands the whole recording to the next one, which may split it differently.
-- When every provider is unavailable, the error names each provider and why, and when its limit resets if it sent a `Retry-After` header.
+- When every provider is unavailable, the error names each provider and why, and when its limit resets if the provider said (a `Retry-After` header, or the `retryDelay` in a Google API error body).
+- The settings these replace (`ECHOLENS_TRANSCRIBER`, `ECHOLENS_GENERATOR`, `ECHOLENS_GENERATOR_MODEL`) are no longer read; setting one warns with the name of its replacement.
 - **Embeddings have no chain.** `ECHOLENS_EMBEDDER` picks one embedder (`local` bge-m3, or `gemini`). Switching means re-indexing; the index refuses vectors of another dimension with a message saying so.
 - **Reranking** doesn't exist yet. When it lands (#18), it gets a chain like generation: a reranker only reorders, so any reranker can stand in for another.
 

@@ -5,7 +5,9 @@ up), the next one in the chain is tried; the one that served is reported."""
 import math
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
+
+import httpx
 
 
 @dataclass(frozen=True)
@@ -37,23 +39,47 @@ class ProvidersExhausted(Exception):
     def __init__(
         self, capability: str, failures: Sequence[tuple[ServedBy, ProviderUnavailable]]
     ) -> None:
-        reasons = " ".join(
-            f"{served_by.provider}: {with_reset_time(str(exc), exc.retry_after_seconds)}"
-            for served_by, exc in failures
+        reasons = (
+            " ".join(
+                f"{served_by.provider}: {with_reset_time(str(exc), exc.retry_after_seconds)}"
+                for served_by, exc in failures
+            )
+            if failures
+            else "No provider is configured."
         )
-        if not failures:
-            reasons = "No provider is configured."
         super().__init__(f"Every {capability} provider is unavailable right now. {reasons}")
         self.failures = list(failures)
 
 
-def retry_after(header: str | None) -> float | None:
-    """The seconds an HTTP Retry-After header asks to wait, when it gives them as seconds."""
+def retry_after(response: httpx.Response) -> float | None:
+    """The seconds a rate-limited response asks to wait, when it says: in its Retry-After
+    header, or (Google's APIs) as the `retryDelay` of the error in its body, e.g. "37s"."""
+    seconds = _seconds(response.headers.get("retry-after"))
+    if seconds is None:
+        seconds = _seconds(_google_retry_delay(response).removesuffix("s"))
+    return seconds
+
+
+def _seconds(value: str | None) -> float | None:
     try:
-        seconds = float(header or "")
+        seconds = float(value or "")
     except ValueError:
         return None
     return seconds if seconds >= 0 else None
+
+
+def _google_retry_delay(response: httpx.Response) -> str:
+    """The `retryDelay` in a Google API error body (an error object, or a list of them)."""
+    try:
+        body: Any = response.json()
+        errors = body if isinstance(body, list) else [body]
+        for error in errors:
+            for detail in error["error"].get("details", []):
+                if isinstance(delay := detail.get("retryDelay"), str):
+                    return delay
+    except (ValueError, LookupError, TypeError, AttributeError):
+        pass
+    return ""
 
 
 def with_reset_time(reason: str, retry_after_seconds: float | None) -> str:

@@ -297,3 +297,47 @@ def test_chains_are_read_from_comma_separated_environment_variables(
 
     assert settings.generation_chain == ["openrouter", "groq"]
     assert settings.transcription_chain == ["groq", "faster-whisper"]
+
+
+async def test_an_error_in_the_stream_before_any_content_is_unavailable() -> None:
+    """OpenRouter's free models report a rate limit this way: HTTP 200, then an error."""
+    events = 'data: {"error": {"code": 429, "message": "Rate limit exceeded"}}\n\n'
+    transport = httpx.MockTransport(
+        lambda _: httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, content=events.encode()
+        )
+    )
+    generator = ChatAnswerGenerator(
+        ChatClient(OPENROUTER, api_key="k", model="m", transport=transport)
+    )
+
+    with pytest.raises(GenerationUnavailable, match="OpenRouter"):
+        [p async for p in generator.stream("Q?", PASSAGES)]
+
+
+async def test_geminis_retry_delay_in_the_error_body_gives_the_reset_time() -> None:
+    body = [
+        {
+            "error": {
+                "code": 429,
+                "details": [
+                    {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "37s"}
+                ],
+            }
+        }
+    ]
+    transport = httpx.MockTransport(lambda _: httpx.Response(429, json=body))
+    generator = ChatAnswerGenerator(ChatClient(GEMINI, api_key="k", model="m", transport=transport))
+
+    with pytest.raises(GenerationUnavailable) as error:
+        [p async for p in generator.stream("Q?", PASSAGES)]
+    assert error.value.retry_after_seconds == 37
+
+
+def test_a_replaced_setting_is_reported_rather_than_silently_ignored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ECHOLENS_TRANSCRIBER", "groq")
+
+    with pytest.warns(UserWarning, match="ECHOLENS_TRANSCRIPTION_CHAIN"):
+        Settings()

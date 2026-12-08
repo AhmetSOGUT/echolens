@@ -86,10 +86,12 @@ class GroqWhisperTranscriber:
 
         if response.status_code == 413:
             raise TranscriptionError("The file is larger than Groq's 25 MB upload limit.")
-        if response.status_code == 429:
+        if response.status_code in (429, 503):
             raise TranscriptionUnavailable(
-                "Groq's rate limit or quota was reached.",
-                retry_after_seconds=retry_after(response.headers.get("retry-after")),
+                "Groq's rate limit or quota was reached."
+                if response.status_code == 429
+                else "Groq is overloaded.",
+                retry_after_seconds=retry_after(response),
             )
         if response.status_code >= 400:
             raise TranscriptionError(f"Groq rejected the file (HTTP {response.status_code}).")

@@ -1,7 +1,8 @@
+import warnings
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from echolens.licensing import LicensePolicy
@@ -72,6 +73,23 @@ class Settings(BaseSettings):
     ask_min_score: float = 0.4  # bge-m3 cosine similarity below this counts as irrelevant
     # How many of the conversation's last turns a follow-up is rewritten with.
     ask_history_turns: int = 3
+
+    # Replaced settings, read only to say what replaced them.
+    transcriber: str | None = None
+    generator: str | None = None
+    generator_model: str | None = None
+
+    @model_validator(mode="after")
+    def _warn_about_replaced_settings(self) -> "Settings":
+        replaced = {
+            "transcriber": "ECHOLENS_TRANSCRIPTION_CHAIN",
+            "generator": "ECHOLENS_GENERATION_CHAIN",
+            "generator_model": "ECHOLENS_GROQ_MODEL",
+        }
+        for old, new in replaced.items():
+            if getattr(self, old) is not None:
+                warnings.warn(f"ECHOLENS_{old.upper()} is no longer read: use {new}.", stacklevel=2)
+        return self
 
     @field_validator("transcription_chain", "generation_chain", mode="before")
     @classmethod

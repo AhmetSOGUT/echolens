@@ -86,3 +86,14 @@ async def test_groq_over_its_rate_limit_is_unavailable_until_it_resets(tmp_path:
     with pytest.raises(TranscriptionUnavailable) as error:
         await transcriber.transcribe(_tone(tmp_path / "talk.wav", 1))
     assert error.value.retry_after_seconds == 900
+
+
+async def test_an_overloaded_groq_is_unavailable(tmp_path: Path) -> None:
+    transcriber = GroqWhisperTranscriber(
+        api_key="test-key",
+        model="whisper-large-v3-turbo",
+        transport=httpx.MockTransport(lambda _: httpx.Response(503)),
+    )
+
+    with pytest.raises(TranscriptionUnavailable, match="overloaded"):
+        await transcriber.transcribe(_tone(tmp_path / "talk.wav", 1))

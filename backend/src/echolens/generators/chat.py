@@ -121,13 +121,14 @@ class ChatClient:
     def served_by(self) -> ServedBy:
         return ServedBy(self.api.name, self.model)
 
-    async def json(self, system: str, user: str) -> str:
-        """Ask for a JSON object; returns its raw content."""
+    async def json(self, system: str, user: str, *, timeout_seconds: float | None = None) -> str:
+        """Ask for a JSON object; returns its raw content. `timeout_seconds` overrides the
+        client's timeout for this request."""
         headers = self._headers()
         request = self._request(system, user, response_format={"type": "json_object"})
         try:
             async with httpx.AsyncClient(
-                timeout=self._timeout, transport=self._transport
+                timeout=timeout_seconds or self._timeout, transport=self._transport
             ) as client:
                 response = await client.post(self.api.url, headers=headers, json=request)
         except httpx.HTTPError as exc:
@@ -140,7 +141,8 @@ class ChatClient:
 
     async def stream(self, system: str, user: str) -> AsyncIterator[str]:
         """Ask for plain text; yields its content as it streams in (as Server-Sent Events).
-        A reasoning model's reasoning is not content and is left out."""
+        A reasoning model's reasoning is not content and is left out. An error reported in
+        the stream before any content (OpenRouter reports rate limits so) is unavailability."""
         headers = self._headers()
         request = self._request(system, user, stream=True)
         try:
@@ -151,23 +153,28 @@ class ChatClient:
                 if response.status_code >= 400:
                     await response.aread()
                     self._raise_for_status(response)
+                started = False
                 async for line in response.aiter_lines():
                     if not line.startswith("data:"):
                         continue
                     data = line.removeprefix("data:").strip()
                     if data == "[DONE]":
                         return
-                    if content := self._delta_content(data):
+                    if content := self._delta_content(data, started=started):
+                        started = True
                         yield content
         except httpx.HTTPError as exc:
             raise self._unreachable(exc) from exc
 
-    def _delta_content(self, data: str) -> str:
-        """The content in one streamed chunk of the reply; "" when it carries none."""
+    def _delta_content(self, data: str, *, started: bool) -> str:
+        """The content in one streamed chunk of the reply; "" when it carries none.
+        `started`: whether the reply's content has started."""
         label = self.api.label
         try:
             chunk = json.loads(data)
             if "error" in chunk:
+                if not started:
+                    raise GenerationUnavailable(f"{label} reported an error before answering.")
                 raise GenerationError(f"{label} stopped with an error while answering.")
             if not chunk.get("choices"):
                 return ""  # e.g. a usage report
@@ -206,7 +213,7 @@ class ChatClient:
         if reason := _UNAVAILABLE.get(response.status_code):
             raise GenerationUnavailable(
                 reason.format(label=label),
-                retry_after_seconds=retry_after(response.headers.get("retry-after")),
+                retry_after_seconds=retry_after(response),
             )
         if response.status_code >= 400:
             raise GenerationError(f"{label} returned an error (HTTP {response.status_code}).")
@@ -264,7 +271,9 @@ class ChatQueryRewriter:
         return self._client.served_by
 
     async def rewrite(self, question: str, history: Sequence[ConversationTurn]) -> str:
-        content = await self._client.json(REWRITE_PROMPT, _rewrite_prompt(question, history))
+        content = await self._client.json(
+            REWRITE_PROMPT, _rewrite_prompt(question, history), timeout_seconds=30
+        )
         query = _read_query(content)
         if query is None:
             raise GenerationError(

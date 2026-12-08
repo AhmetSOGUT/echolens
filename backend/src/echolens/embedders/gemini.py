@@ -61,7 +61,7 @@ class GeminiEmbedder:
             raise EmbeddingError(
                 with_reset_time(
                     "Gemini's rate limit or quota was reached.",
-                    retry_after(response.headers.get("retry-after")),
+                    retry_after(response),
                 )
             )
         if response.status_code >= 400:
