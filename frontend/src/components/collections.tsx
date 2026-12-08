@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { useCanEdit } from "@/components/backend-gate";
 import { buttonClass, ErrorMessage, errorMessage, FIELD, FolderIcon, Panel, PlusIcon } from "@/components/ui";
 import { api, type Collection } from "@/lib/api";
 
@@ -54,13 +55,12 @@ export function CollectionSelect({
 /** The Collections; where the archive can be changed, also creates, renames and deletes them. */
 export function CollectionsPanel({
   collections,
-  canEdit,
   onChanged,
 }: {
   collections: Collection[];
-  canEdit: boolean;
   onChanged: () => void;
 }) {
+  const canEdit = useCanEdit();
   const [name, setName] = useState("");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -85,23 +85,23 @@ export function CollectionsPanel({
     <Panel title="Collections">
       <p className="mt-1 text-sm text-fg-muted">Group Sources to ask about just them.</p>
       {canEdit && (
-      <form onSubmit={create} className="mt-3 flex gap-2">
-        <label htmlFor="collection-name" className="sr-only">
-          New Collection name
-        </label>
-        <input
-          id="collection-name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="e.g. AI Podcasts"
-          maxLength={200}
-          className={`${FIELD} min-w-0 flex-1`}
-        />
-        <button type="submit" disabled={creating || !name.trim()} className={buttonClass("secondary")}>
-          <PlusIcon />
-          {creating ? "Creating…" : "Create"}
-        </button>
-      </form>
+        <form onSubmit={create} className="mt-3 flex gap-2">
+          <label htmlFor="collection-name" className="sr-only">
+            New Collection name
+          </label>
+          <input
+            id="collection-name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g. AI Podcasts"
+            maxLength={200}
+            className={`${FIELD} min-w-0 flex-1`}
+          />
+          <button type="submit" disabled={creating || !name.trim()} className={buttonClass("secondary")}>
+            <PlusIcon />
+            {creating ? "Creating…" : "Create"}
+          </button>
+        </form>
       )}
       {error && <ErrorMessage className="mt-3">{error}</ErrorMessage>}
       {collections.length === 0 && (
@@ -112,7 +112,7 @@ export function CollectionsPanel({
       {collections.length > 0 && (
         <ul className="mt-3 divide-y divide-border">
           {collections.map((c) => (
-            <CollectionRow key={c.id} collection={c} canEdit={canEdit} onChanged={onChanged} />
+            <CollectionRow key={c.id} collection={c} onChanged={onChanged} />
           ))}
         </ul>
       )}
@@ -120,15 +120,8 @@ export function CollectionsPanel({
   );
 }
 
-function CollectionRow({
-  collection,
-  canEdit,
-  onChanged,
-}: {
-  collection: Collection;
-  canEdit: boolean;
-  onChanged: () => void;
-}) {
+function CollectionRow({ collection, onChanged }: { collection: Collection; onChanged: () => void }) {
+  const canEdit = useCanEdit();
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(collection.name);
   const [busy, setBusy] = useState(false);
@@ -204,20 +197,20 @@ function CollectionRow({
             </span>
           </span>
           {canEdit && (
-          <div className="flex shrink-0 gap-1">
-            <button type="button" onClick={() => setRenaming(true)} className={buttonClass("ghost", "sm")}>
-              Rename
-            </button>
-            <button
-              type="button"
-              onClick={remove}
-              disabled={busy}
-              aria-label={`Delete the Collection ${collection.name}`}
-              className={buttonClass("ghost", "sm")}
-            >
-              Delete
-            </button>
-          </div>
+            <div className="flex shrink-0 gap-1">
+              <button type="button" onClick={() => setRenaming(true)} className={buttonClass("ghost", "sm")}>
+                Rename
+              </button>
+              <button
+                type="button"
+                onClick={remove}
+                disabled={busy}
+                aria-label={`Delete the Collection ${collection.name}`}
+                className={buttonClass("ghost", "sm")}
+              >
+                Delete
+              </button>
+            </div>
           )}
         </div>
       )}

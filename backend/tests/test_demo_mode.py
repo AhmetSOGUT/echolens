@@ -75,7 +75,7 @@ async def test_read_only_mode_still_serves_reading_and_asking(
         assert response.status_code == 200
 
 
-async def test_without_read_only_mode_sources_can_be_added(client: httpx.AsyncClient) -> None:
+async def test_without_read_only_mode_the_archive_can_be_changed(client: httpx.AsyncClient) -> None:
     response = await client.post("/collections", json={"name": "Talks"})
 
     assert response.status_code == 201

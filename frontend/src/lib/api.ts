@@ -47,9 +47,9 @@ export type Readiness = {
   checks: Record<string, string>;
 };
 
-/** A license as a platform reports it; null means YouTube reports none. */
+/** "License: …", as the platform reports it; null means YouTube reports none. */
 export function describeLicense(license: string | null): string {
-  return license ?? "Standard YouTube License";
+  return `License: ${license ?? "Standard YouTube License"}`;
 }
 
 /** A named group of Sources that questions can be scoped to. */

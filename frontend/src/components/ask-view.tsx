@@ -94,7 +94,7 @@ export function AskView() {
   const [player, setPlayer] = useState<{ turn: number; position: PlayerPosition } | null>(null);
   const [collections, setCollections] = useState<Collection[]>([]);
   const collection = useCollectionChoice(collections);
-  const examples = useDeployment()?.example_questions ?? [];
+  const examples = useDeployment().example_questions;
 
   useEffect(() => {
     // Without the list, questions still search the whole archive.
@@ -288,9 +288,9 @@ function AskEmptyState({ examples, onAsk }: { examples: string[]; onAsk: (questi
                 <button
                   type="button"
                   onClick={() => onAsk(example)}
-                  className="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2 text-left text-sm text-fg transition-colors hover:border-ring hover:bg-surface-muted"
+                  className={`${buttonClass("secondary")} w-full justify-start! py-2 text-left whitespace-normal!`}
                 >
-                  <MessageIcon className="size-4 shrink-0 text-accent" />
+                  <MessageIcon className="size-4 shrink-0 text-fg-muted" />
                   {example}
                 </button>
               </li>

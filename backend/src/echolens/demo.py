@@ -24,6 +24,8 @@ READ_ONLY_DETAIL = (
 _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # Requests that only read the archive although they aren't GETs.
 _READS = frozenset({("POST", "/ask")})
+# Past this many clients, those not seen in the last window are forgotten.
+_CLIENTS_KEPT = 1000
 
 
 class ReadOnlyMiddleware:
@@ -45,7 +47,8 @@ class ReadOnlyMiddleware:
 def client_address(request: Request, trusted_proxies: int) -> str:
     """The address a request comes from. Behind `trusted_proxies` proxies, each of which
     appends the address it saw to X-Forwarded-For, that is the entry the outermost proxy
-    appended: the entries before it are whatever the client sent, so can't be trusted."""
+    appended: the entries before it are whatever the client sent, so can't be trusted. With
+    fewer entries than proxies the setting is wrong, and the address connecting is used."""
     if trusted_proxies > 0:
         forwarded = [
             entry.strip()
@@ -53,8 +56,8 @@ def client_address(request: Request, trusted_proxies: int) -> str:
             for entry in header.split(",")
             if entry.strip()
         ]
-        if forwarded:
-            return forwarded[-min(trusted_proxies, len(forwarded))]
+        if len(forwarded) >= trusted_proxies:
+            return forwarded[-trusted_proxies]
     return request.client.host if request.client else "unknown"
 
 
@@ -87,7 +90,7 @@ class RateLimiter:
 
     def _forget_idle_clients(self, now: float) -> None:
         """Keep memory bounded by the clients seen in the last window."""
-        if len(self._hits) < 1000:
+        if len(self._hits) < _CLIENTS_KEPT:
             return
         cutoff = now - self.window_seconds
         self._hits = {c: h for c, h in self._hits.items() if h and h[-1] > cutoff}

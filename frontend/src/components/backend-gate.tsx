@@ -18,16 +18,17 @@ type State =
 
 const DeploymentContext = createContext<Deployment | null>(null);
 
-/** What this EchoLens offers, or null until the backend has said. */
-export function useDeployment(): Deployment | null {
-  return useContext(DeploymentContext);
+/** What this EchoLens offers. The screens only show once the backend has said, so it is
+ * always known inside BackendGate. */
+export function useDeployment(): Deployment {
+  const deployment = useContext(DeploymentContext);
+  if (deployment === null) throw new Error("useDeployment is used outside BackendGate");
+  return deployment;
 }
 
-/** Whether the archive can be changed. False until the backend has said, so nothing offers
- * a change the public demo would refuse. */
+/** Whether the archive can be changed: not on the public demo, which is read-only. */
 export function useCanEdit(): boolean {
-  const deployment = useDeployment();
-  return deployment !== null && !deployment.read_only;
+  return !useDeployment().read_only;
 }
 
 /** Shows the screens once the backend answers, and a waking-up screen until then: a free
@@ -84,15 +85,16 @@ function WakingUp({ since }: { since: number }) {
       tabIndex={-1}
       className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center px-4 py-16 text-center outline-none sm:px-6"
     >
-      <span className="flex size-14 items-center justify-center rounded-2xl bg-accent-soft text-accent">
+      <span className="flex size-14 items-center justify-center rounded-full bg-surface-muted text-fg-muted">
         <Spinner className="size-6" />
       </span>
       <h1 className="mt-6 text-2xl font-semibold tracking-tight text-balance sm:text-3xl">
         EchoLens is waking up
       </h1>
       <p className="mt-3 text-base text-pretty text-fg-muted">
-        It runs on free hosting, which sleeps when nobody has used it for a while. Starting
-        again takes up to a minute or two; this page carries on by itself as soon as it is ready.
+        Its backend isn&apos;t answering yet. On free hosting, as the public demo&apos;s, it sleeps
+        when nobody has used it for a while and takes up to a minute or two to start again. This
+        page carries on by itself as soon as it answers.
       </p>
       <p className="mt-6 text-sm text-fg-muted" role="status">
         Waiting for the backend at {API_URL}…

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { useCanEdit, useDeployment } from "@/components/backend-gate";
+import { useCanEdit } from "@/components/backend-gate";
 import { CollectionSelect, CollectionsPanel, useCollectionChoice } from "@/components/collections";
 import {
   AlertIcon,
@@ -82,7 +82,6 @@ export function Library({ aside }: { aside?: React.ReactNode }) {
   // (e.g. the same error twice in a row).
   const [refreshes, setRefreshes] = useState(0);
   const canEdit = useCanEdit();
-  const readOnly = useDeployment()?.read_only ?? false;
 
   const refresh = useCallback(async () => {
     try {
@@ -115,11 +114,11 @@ export function Library({ aside }: { aside?: React.ReactNode }) {
     // right; on a narrow one the Sources come between them, before the system status.
     <div className="grid items-start gap-6 lg:grid-cols-[22rem_minmax(0,1fr)]">
       <div className="space-y-6">
-        {readOnly && <ReadOnlyNotice />}
+        {!canEdit && <ReadOnlyNotice />}
         {canEdit && <YouTubeForm collections={collections} onAdded={refresh} />}
         {canEdit && <UploadForm collections={collections} onUploaded={refresh} />}
         {(canEdit || collections.length > 0) && (
-          <CollectionsPanel collections={collections} canEdit={canEdit} onChanged={refresh} />
+          <CollectionsPanel collections={collections} onChanged={refresh} />
         )}
       </div>
       <Panel
@@ -142,7 +141,7 @@ export function Library({ aside }: { aside?: React.ReactNode }) {
         {sources?.length === 0 && (
           <div className="mt-4">
             <EmptyState icon={<LibraryIcon className="size-5" />} title="No sources yet">
-              {readOnly
+              {!canEdit
                 ? "Nothing has been added to this archive yet."
                 : "Add a YouTube video or playlist, or upload an audio or video file. Each one is transcribed and indexed so you can ask about it."}
             </EmptyState>
@@ -150,13 +149,7 @@ export function Library({ aside }: { aside?: React.ReactNode }) {
         )}
         <ul className="mt-2 divide-y divide-border" aria-live="polite">
           {sources?.map((source) => (
-            <SourceRow
-              key={source.id}
-              source={source}
-              collections={collections}
-              canEdit={canEdit}
-              onChanged={refresh}
-            />
+            <SourceRow key={source.id} source={source} collections={collections} onChanged={refresh} />
           ))}
         </ul>
       </Panel>
@@ -200,14 +193,13 @@ function SourcesSkeleton() {
 function SourceRow({
   source,
   collections,
-  canEdit,
   onChanged,
 }: {
   source: Source;
   collections: Collection[];
-  canEdit: boolean;
   onChanged: () => void;
 }) {
+  const canEdit = useCanEdit();
   const KindIcon = source.kind === "youtube" ? LibraryIcon : FileTextIcon;
   return (
     <li className="flex flex-col gap-3 py-4 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
@@ -246,7 +238,7 @@ function SourceRow({
             )}
           </p>
           {source.video && (
-            <p className="mt-0.5 text-sm text-fg-muted">License: {describeLicense(source.video.license)}</p>
+            <p className="mt-0.5 text-sm text-fg-muted">{describeLicense(source.video.license)}</p>
           )}
           {(source.hosts.length > 0 || source.guests.length > 0) && (
             <p className="mt-0.5 text-sm text-fg-muted">
@@ -264,7 +256,7 @@ function SourceRow({
             </p>
           )}
           {source.error && <p className="mt-2 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{source.error}</p>}
-          <SourceCollections source={source} collections={collections} canEdit={canEdit} onRemoved={onChanged} />
+          <SourceCollections source={source} collections={collections} onRemoved={onChanged} />
         </div>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2 pl-13 sm:flex-nowrap sm:pl-0">
@@ -348,14 +340,13 @@ function DeleteSourceButton({ source, onDeleted }: { source: Source; onDeleted: 
 function SourceCollections({
   source,
   collections,
-  canEdit,
   onRemoved,
 }: {
   source: Source;
   collections: Collection[];
-  canEdit: boolean;
   onRemoved: () => void;
 }) {
+  const canEdit = useCanEdit();
   const [error, setError] = useState<string | null>(null);
   const names = new Map(collections.map((c) => [c.id, c.name]));
   const memberships = source.collection_ids.filter((id) => names.has(id));
@@ -380,14 +371,14 @@ function SourceCollections({
         >
           {names.get(id)}
           {canEdit && (
-          <button
-            type="button"
-            onClick={() => remove(id)}
-            aria-label={`Remove ${source.title} from ${names.get(id)}`}
-            className="flex size-8 cursor-pointer items-center justify-center rounded-full sm:size-6 hover:bg-border-strong hover:text-fg"
-          >
-            <XIcon className="size-3" />
-          </button>
+            <button
+              type="button"
+              onClick={() => remove(id)}
+              aria-label={`Remove ${source.title} from ${names.get(id)}`}
+              className="flex size-8 cursor-pointer items-center justify-center rounded-full sm:size-6 hover:bg-border-strong hover:text-fg"
+            >
+              <XIcon className="size-3" />
+            </button>
           )}
         </span>
       ))}

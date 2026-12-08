@@ -88,7 +88,7 @@ export function TranscriptView({ sourceId }: { sourceId: string }) {
 function Attribution({ video }: { video: NonNullable<Source["video"]> }) {
   return (
     <p data-testid="attribution" className="text-sm text-fg-muted">
-      By {video.channel} · License: {describeLicense(video.license)} ·{" "}
+      By {video.channel} · {describeLicense(video.license)} ·{" "}
       <a href={video.url} target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-fg">
         Watch the original on YouTube<span className="sr-only"> (opens in a new tab)</span>
       </a>
