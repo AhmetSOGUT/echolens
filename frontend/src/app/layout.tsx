@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 
+import { BackendGate } from "@/components/backend-gate";
 import { SiteHeader } from "@/components/site-header";
 import "./globals.css";
 
@@ -34,7 +35,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="flex min-h-full flex-col">
         <SiteHeader />
-        {children}
+        <BackendGate>{children}</BackendGate>
       </body>
     </html>
   );

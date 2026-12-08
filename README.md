@@ -58,6 +58,8 @@ Each capability is served by a **provider chain**, tried in order. When a provid
 
 Search is **hybrid**: it finds exact terms (names, acronyms, version numbers) as well as meaning, by fusing a dense (bge-m3) and a sparse (BM25-style) ranking in Qdrant with Reciprocal Rank Fusion, then reranking the candidates with `bge-reranker-v2-m3`. An archive indexed by an earlier version is searched by meaning only until `docker compose run --rm worker echolens reindex` rebuilds its index. See [ADR 0006](docs/adr/0006-hybrid-search-and-reranking.md) for the measurements.
 
+A public demo runs with **demo mode**: `ECHOLENS_READ_ONLY=true` refuses every request that would change the archive (adding, retrying, deleting, Collections) while browsing and asking still work, `ECHOLENS_ASK_RATE_LIMIT` caps each visitor's questions per minute (behind a hosting platform's proxy, set `ECHOLENS_TRUSTED_PROXIES=1` so visitors are told apart), and `ECHOLENS_EXAMPLE_QUESTIONS` lists questions the Ask screen suggests. The UI hides what read-only mode refuses, shows each Source's license and original link, and shows a "waking up" screen while a sleeping free backend starts. See [ADR 0007](docs/adr/0007-public-demo-mode.md).
+
 | Service | URL |
 |---|---|
 | Web UI | <http://localhost:3000> |

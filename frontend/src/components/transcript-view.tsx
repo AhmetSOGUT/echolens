@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { ArrowLeftIcon, EmptyState, ErrorMessage, FileTextIcon, Skeleton } from "@/components/ui";
-import { api, formatTimestamp, segmentAnchor, type Source, type Transcript } from "@/lib/api";
+import { api, describeLicense, formatTimestamp, segmentAnchor, type Source, type Transcript } from "@/lib/api";
 
 type State =
   | { kind: "loading" }
@@ -56,6 +56,7 @@ export function TranscriptView({ sourceId }: { sourceId: string }) {
               {state.transcript.segments.length} segments
               {state.transcript.language && ` · language: ${state.transcript.language}`}
             </p>
+            {state.source.video && <Attribution video={state.source.video} />}
           </header>
           {state.transcript.segments.length === 0 ? (
             <EmptyState icon={<FileTextIcon className="size-5" />} title="Nothing was said">
@@ -80,6 +81,18 @@ export function TranscriptView({ sourceId }: { sourceId: string }) {
         </>
       )}
     </div>
+  );
+}
+
+/** Who made the recording, its license, and where the original is. */
+function Attribution({ video }: { video: NonNullable<Source["video"]> }) {
+  return (
+    <p data-testid="attribution" className="text-sm text-fg-muted">
+      By {video.channel} · License: {describeLicense(video.license)} ·{" "}
+      <a href={video.url} target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-fg">
+        Watch the original on YouTube<span className="sr-only"> (opens in a new tab)</span>
+      </a>
+    </p>
   );
 }
 

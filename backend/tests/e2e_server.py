@@ -45,12 +45,15 @@ COLLECTED_VIDEO_ID = "e2eCollect1"
 CONVERSATION_VIDEO_ID = "e2eConvo001"
 # A video the design test looks at every screen with: a gardening talk under its own title.
 DESIGN_VIDEO_ID = "e2eDesign01"
+# A video the demo test checks the attribution of: the search talk under its own title.
+DEMO_VIDEO_ID = "e2eDemo0001"
 TITLES = {
     "e2eSteady01": "Steady talk",
     FLAKY_VIDEO_ID: "Flaky talk",
     COLLECTED_VIDEO_ID: "Collected talk",
     CONVERSATION_VIDEO_ID: "Conversation recording",
     DESIGN_VIDEO_ID: "Design talk",
+    DEMO_VIDEO_ID: "Demo talk",
 }
 # The playlist's talks are about something else, so they never tie with the search talk
 # in another test's answer.

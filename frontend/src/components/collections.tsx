@@ -51,12 +51,14 @@ export function CollectionSelect({
   );
 }
 
-/** Create, rename and delete Collections. */
+/** The Collections; where the archive can be changed, also creates, renames and deletes them. */
 export function CollectionsPanel({
   collections,
+  canEdit,
   onChanged,
 }: {
   collections: Collection[];
+  canEdit: boolean;
   onChanged: () => void;
 }) {
   const [name, setName] = useState("");
@@ -82,6 +84,7 @@ export function CollectionsPanel({
   return (
     <Panel title="Collections">
       <p className="mt-1 text-sm text-fg-muted">Group Sources to ask about just them.</p>
+      {canEdit && (
       <form onSubmit={create} className="mt-3 flex gap-2">
         <label htmlFor="collection-name" className="sr-only">
           New Collection name
@@ -99,6 +102,7 @@ export function CollectionsPanel({
           {creating ? "Creating…" : "Create"}
         </button>
       </form>
+      )}
       {error && <ErrorMessage className="mt-3">{error}</ErrorMessage>}
       {collections.length === 0 && (
         <p className="mt-3 rounded-lg border border-dashed border-border-strong px-3 py-3 text-center text-sm text-fg-muted">
@@ -108,7 +112,7 @@ export function CollectionsPanel({
       {collections.length > 0 && (
         <ul className="mt-3 divide-y divide-border">
           {collections.map((c) => (
-            <CollectionRow key={c.id} collection={c} onChanged={onChanged} />
+            <CollectionRow key={c.id} collection={c} canEdit={canEdit} onChanged={onChanged} />
           ))}
         </ul>
       )}
@@ -116,7 +120,15 @@ export function CollectionsPanel({
   );
 }
 
-function CollectionRow({ collection, onChanged }: { collection: Collection; onChanged: () => void }) {
+function CollectionRow({
+  collection,
+  canEdit,
+  onChanged,
+}: {
+  collection: Collection;
+  canEdit: boolean;
+  onChanged: () => void;
+}) {
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(collection.name);
   const [busy, setBusy] = useState(false);
@@ -191,6 +203,7 @@ function CollectionRow({ collection, onChanged }: { collection: Collection; onCh
               </span>
             </span>
           </span>
+          {canEdit && (
           <div className="flex shrink-0 gap-1">
             <button type="button" onClick={() => setRenaming(true)} className={buttonClass("ghost", "sm")}>
               Rename
@@ -205,6 +218,7 @@ function CollectionRow({ collection, onChanged }: { collection: Collection; onCh
               Delete
             </button>
           </div>
+          )}
         </div>
       )}
       {error && <ErrorMessage className="mt-2">{error}</ErrorMessage>}
