@@ -24,16 +24,11 @@ import asyncpg
 
 from echolens.chunk_index import ChunkIndex
 from echolens.chunking import Chunk
+from echolens.ingestion import ready_source_ids
+from echolens.licensing import LicensePolicy, is_creative_commons
 
 FORMAT = "echolens-archive"
 VERSION = 1
-
-_READY_SOURCES = """
-SELECT s.* FROM sources s
-WHERE (SELECT status FROM ingestion_jobs WHERE source_id = s.id
-       ORDER BY created_at DESC LIMIT 1) = 'ready'
-ORDER BY s.created_at
-"""
 
 
 class ArchiveImportError(Exception):
@@ -44,11 +39,16 @@ async def export_archive(
     pool: asyncpg.Pool, index: ChunkIndex, *, embedding_model: str, path: Path
 ) -> int:
     """Write the archive's ready Sources, and its Collections, to a bundle at `path`. The
-    index's vectors came from `embedding_model`. The number of Sources written."""
+    header names `embedding_model` as the vectors' model: the configured one, which is the
+    index's unless the embedder was switched without `echolens reindex`. The number of
+    Sources written."""
     collections = await pool.fetch(
         "SELECT id, name, created_at FROM collections ORDER BY created_at"
     )
-    sources = await pool.fetch(_READY_SOURCES)
+    sources = [
+        await pool.fetchrow("SELECT * FROM sources WHERE id = $1", source_id)
+        for source_id in await ready_source_ids(pool)
+    ]
     with gzip.open(path, "wt", encoding="utf-8") as out:
         _write(
             out,
@@ -59,9 +59,10 @@ async def export_archive(
                 "embedding_model": embedding_model,
             },
         )
-        for row in collections:
-            _write(out, {"record": "collection", **_jsonable(dict(row))})
+        for collection in collections:
+            _write(out, {"record": "collection", **_jsonable(dict(collection))})
         for row in sources:
+            assert row is not None
             source_id = row["id"]
             memberships = await pool.fetch(
                 "SELECT collection_id, added_at FROM collection_sources WHERE source_id = $1 "
@@ -96,11 +97,17 @@ async def export_archive(
 
 
 async def import_archive(
-    pool: asyncpg.Pool, index: ChunkIndex, *, embedding_model: str, path: Path
+    pool: asyncpg.Pool,
+    index: ChunkIndex,
+    *,
+    embedding_model: str,
+    path: Path,
+    license_policy: LicensePolicy = "warn",
 ) -> int:
     """Load a bundle into this deployment's archive and index, which must be empty, searched
-    with the same `embedding_model` the bundle was. All of it or nothing is imported. The
-    number of Sources imported."""
+    with the same `embedding_model` the bundle was. Under the `cc-only` policy, a bundle
+    holding a video that isn't Creative Commons is refused. All of it or nothing is
+    imported. The number of Sources imported."""
     records = _read(path)
     header = next(records, None)
     if header is None or header.get("record") != "header" or header.get("format") != FORMAT:
@@ -117,7 +124,7 @@ async def import_archive(
             "after importing it elsewhere (`echolens reindex`)."
         )
     imported = 0
-    async with pool.acquire() as conn, conn.transaction():
+    async with pool.acquire() as conn:
         if await conn.fetchval(
             "SELECT EXISTS (SELECT 1 FROM sources) OR EXISTS (SELECT 1 FROM collections)"
         ):
@@ -125,22 +132,41 @@ async def import_archive(
                 "This archive isn't empty: a bundle is imported only into a new deployment."
             )
         await index.drop()
+        # Around the commit too: if anything fails, the rows roll back and the index must
+        # not keep their chunks.
         try:
-            for record in records:
-                if record["record"] == "collection":
-                    await conn.execute(
-                        "INSERT INTO collections (id, name, created_at) VALUES ($1, $2, $3)",
-                        uuid.UUID(record["id"]),
-                        record["name"],
-                        datetime.fromisoformat(record["created_at"]),
-                    )
-                elif record["record"] == "source":
-                    await _import_source(conn, index, record)
-                    imported += 1
+            async with conn.transaction():
+                for record in records:
+                    if record["record"] == "collection":
+                        await conn.execute(
+                            "INSERT INTO collections (id, name, created_at) VALUES ($1, $2, $3)",
+                            uuid.UUID(record["id"]),
+                            record["name"],
+                            datetime.fromisoformat(record["created_at"]),
+                        )
+                    elif record["record"] == "source":
+                        _check_license(record, license_policy)
+                        await _import_source(conn, index, record)
+                        imported += 1
+        except (KeyError, TypeError, ValueError) as exc:
+            await index.drop()
+            raise ArchiveImportError(f"{path} has an unreadable record: {exc!r}") from exc
         except BaseException:
-            await index.drop()  # the rows roll back; the index must not keep their chunks
+            await index.drop()
             raise
     return imported
+
+
+def _check_license(record: dict[str, Any], policy: LicensePolicy) -> None:
+    if (
+        policy == "cc-only"
+        and record["kind"] == "youtube"
+        and not is_creative_commons(record["license"])
+    ):
+        raise ArchiveImportError(
+            f"The bundle holds “{record['title']}”, which isn't Creative Commons, and this "
+            "EchoLens only serves Creative Commons videos (ECHOLENS_LICENSE_POLICY=cc-only)."
+        )
 
 
 async def _import_source(conn: Any, index: ChunkIndex, record: dict[str, Any]) -> None:
@@ -207,14 +233,15 @@ def _read(path: Path) -> Iterator[dict[str, Any]]:
 
 def _jsonable(row: dict[str, Any]) -> dict[str, Any]:
     """A database row as JSON values: ids and times as strings."""
-    return {
-        key: str(value)
-        if isinstance(value, uuid.UUID)
-        else value.isoformat()
-        if isinstance(value, (date, datetime))
-        else value
-        for key, value in row.items()
-    }
+    return {key: _json_value(value) for key, value in row.items()}
+
+
+def _json_value(value: Any) -> Any:
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    return value
 
 
 def _pack(vector: Sequence[float]) -> str:

@@ -144,6 +144,7 @@ def save_golden_set(golden: GoldenSet, path: Path) -> None:
 
 
 def save_corpus(corpus: Corpus, path: Path) -> None:
+    """Write a corpus file, as `load_corpus` reads it."""
     data = {
         "sources": [
             {

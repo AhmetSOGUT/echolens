@@ -6,13 +6,17 @@ import re
 import asyncpg
 
 from echolens.evaluation.golden import Corpus, CorpusSource
-from echolens.ingestion import get_segments, list_sources
+from echolens.ingestion import Source, get_segments, get_source, ready_source_ids
 
 
 async def corpus_from_archive(pool: asyncpg.Pool) -> Corpus:
     """The archive's ready Sources, oldest first. A YouTube Source's key is its video id; an
     upload's is its title as a slug, with the start of its id to keep keys unique."""
-    sources = [s for s in await list_sources(pool) if s.status == "ready"]
+    sources: list[Source] = []
+    for source_id in await ready_source_ids(pool):
+        source = await get_source(pool, source_id)
+        if source is not None:
+            sources.append(source)
     return Corpus(
         sources=[
             CorpusSource(
@@ -25,7 +29,7 @@ async def corpus_from_archive(pool: asyncpg.Pool) -> Corpus:
                 hosts=list(source.speakers.hosts),
                 guests=list(source.speakers.guests),
             )
-            for source in reversed(sources)
+            for source in sources
         ]
     )
 

@@ -68,7 +68,13 @@ async def _archive(settings: Settings, console: TerminalConsole, command: str, p
             count = await export_archive(pool, index, embedding_model=model, path=path)
             console.say(f"Exported {count} Sources into {path}.")
         else:
-            count = await import_archive(pool, index, embedding_model=model, path=path)
+            count = await import_archive(
+                pool,
+                index,
+                embedding_model=model,
+                path=path,
+                license_policy=settings.license_policy,
+            )
             console.say(f"Imported {count} Sources from {path}.")
     except ArchiveImportError as exc:
         console.say(f"Import failed: {exc}")

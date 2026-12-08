@@ -2,8 +2,12 @@
 questions (follow-ups too) are drafted over it, and the archive travels to the demo
 deployment as a pre-built bundle."""
 
+import gzip
+import json
+import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -26,6 +30,7 @@ from echolens.speakers import Speakers
 from echolens.transcription import Transcript, TranscriptSegment
 from tests.conftest import ClientFactory, WorkerRunner, _truncate_tables
 from tests.fakes import (
+    CC_BY,
     FakeDrafter,
     FakeSpeakerExtractor,
     FakeTranscriber,
@@ -213,3 +218,96 @@ async def test_an_archive_is_imported_only_into_an_empty_archive_with_the_same_e
     finally:
         await index.close()
         await pool.close()
+
+
+def _talk(chunks: int) -> Corpus:
+    """A corpus of one Source whose transcript makes `chunks` chunks."""
+    return Corpus(
+        sources=[
+            CorpusSource(
+                key="talk",
+                title="A talk",
+                language="en",
+                segments=[
+                    TranscriptSegment(i * 50.0, (i + 1) * 50.0, f"Sentence number {i} here.")
+                    for i in range(chunks)
+                ],
+            )
+        ]
+    )
+
+
+async def test_questions_are_drafted_without_follow_ups_unless_asked_for() -> None:
+    drafted = await draft_questions(_talk(4), drafters=[FakeDrafter()], per_source=3, language="tr")
+
+    assert [q.id for q in drafted.questions] == ["talk-1", "talk-2", "talk-3"]
+
+
+async def test_a_short_transcript_gets_its_plain_questions_before_follow_ups() -> None:
+    drafted = await draft_questions(
+        _talk(2), drafters=[FakeDrafter()], per_source=2, follow_ups_per_source=2, language="tr"
+    )
+
+    assert [q.id for q in drafted.questions] == ["talk-1", "talk-2"]
+
+
+async def _export_one(
+    settings: Settings,
+    client: httpx.AsyncClient,
+    run_worker: WorkerRunner,
+    bundle: Path,
+    *,
+    license: str | None,
+) -> None:
+    await _add(client, "aaaaaaaaaaa")
+    await run_worker(FakeTranscriber(transcript=TALK), youtube=FakeYouTubeResolver(license=license))
+    pool = await db.create_pool(settings.database_url)
+    index = ChunkIndex(url=settings.qdrant_url, collection=settings.qdrant_collection)
+    try:
+        await export_archive(pool, index, embedding_model="fake", path=bundle)
+    finally:
+        await index.close()
+        await pool.close()
+    await _truncate_tables(settings.database_url)
+
+
+async def _import(settings: Settings, bundle: Path, **options: Any) -> int:
+    pool = await db.create_pool(settings.database_url)
+    index = ChunkIndex(url=settings.qdrant_url, collection=settings.qdrant_collection)
+    try:
+        return await import_archive(pool, index, embedding_model="fake", path=bundle, **options)
+    finally:
+        await index.close()
+        await pool.close()
+
+
+async def test_a_bundle_that_breaks_off_midway_imports_nothing(
+    settings: Settings, client: httpx.AsyncClient, run_worker: WorkerRunner, tmp_path: Path
+) -> None:
+    bundle = tmp_path / "demo.jsonl.gz"
+    await _export_one(settings, client, run_worker, bundle, license=CC_BY)
+    with gzip.open(bundle, "rt", encoding="utf-8") as lines:
+        good = lines.read()
+    with gzip.open(bundle, "wt", encoding="utf-8") as out:
+        # The Source imports, then a record without its fields breaks the import off.
+        out.write(good + json.dumps({"record": "source", "id": str(uuid.uuid4())}) + "\n")
+
+    with pytest.raises(ArchiveImportError, match="unreadable record"):
+        await _import(settings, bundle)
+
+    assert (await client.get("/sources")).json() == []
+    answer = (await client.post("/ask", json={"question": "Where are embeddings kept?"})).json()
+    assert answer["found"] is False  # no chunk was left in the index
+
+
+async def test_a_cc_only_deployment_refuses_a_bundle_with_a_video_that_isnt_creative_commons(
+    settings: Settings, client: httpx.AsyncClient, run_worker: WorkerRunner, tmp_path: Path
+) -> None:
+    bundle = tmp_path / "demo.jsonl.gz"
+    await _export_one(settings, client, run_worker, bundle, license=None)
+
+    with pytest.raises(ArchiveImportError, match="isn't Creative Commons"):
+        await _import(settings, bundle, license_policy="cc-only")
+    assert (await client.get("/sources")).json() == []
+
+    assert await _import(settings, bundle, license_policy="warn") == 1

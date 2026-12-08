@@ -51,11 +51,14 @@ async def draft_questions(
     """Up to `per_source` candidate questions and `follow_ups_per_source` follow-ups per
     Source, in `language` (e.g. "tr"), each about its own chunk, the chunks spread evenly
     over the transcript; all unreviewed. Follow-ups never take the first chunk, which is
-    often an introduction."""
+    often an introduction. A transcript with fewer chunks than asked for gets its plain
+    questions first."""
     questions = []
     for source in corpus.sources:
         chosen = _spread(chunk_transcript(source.segments), per_source + follow_ups_per_source)
-        follow_up_at = set(_spread(range(1, len(chosen)), follow_ups_per_source))
+        # A short transcript gets its plain questions first.
+        follow_ups_here = min(follow_ups_per_source, max(len(chosen) - per_source, 0))
+        follow_up_at = set(_spread(range(1, len(chosen)), follow_ups_here))
         plain = follow_ups = 0
         for position, chunk in enumerate(chosen):
             expected = [ExpectedPassage(source.key, chunk.start_seconds, chunk.end_seconds)]
@@ -109,6 +112,8 @@ async def _draft[T](
 
 def _spread[T](items: Sequence[T], count: int) -> list[T]:
     """`count` items spread evenly from the first, or all of them when there are fewer."""
+    if count <= 0:
+        return []
     if count >= len(items):
         return list(items)
     step = len(items) / count
@@ -127,6 +132,7 @@ another language than the question.
 Reply with a JSON object only: {"question": "<the question>"}"""
 
 
+FOLLOW_UP_FIELDS = ("first_question", "first_answer", "follow_up", "standalone")
 FOLLOW_UP_PROMPT = """\
 You write test questions for a conversational search engine over transcripts of \
 recordings. You get one passage of a transcript and a language.
@@ -178,6 +184,3 @@ class ChatQuestionDrafter:
         if not all(isinstance(f, str) and f.strip() for f in fields):
             raise GenerationError("The drafter returned an incomplete follow-up.")
         return FollowUpDraft(*(f.strip() for f in fields))
-
-
-FOLLOW_UP_FIELDS = ("first_question", "first_answer", "follow_up", "standalone")
