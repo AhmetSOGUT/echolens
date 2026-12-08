@@ -45,6 +45,10 @@ services:
       ECHOLENS_QDRANT_URL: http://qdrant:6333
       ECHOLENS_REDIS_URL: redis://redis:6379/0
       ECHOLENS_DATA_DIR: /data
+      # The gpu-8gb+ profile answers with the host's Ollama.
+      ECHOLENS_OLLAMA_URL: http://host.docker.internal:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - media-data:/data
       - model-cache:/models

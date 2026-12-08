@@ -1,0 +1,18 @@
+# Transcribe on an NVIDIA GPU (the gpu-4gb and gpu-8gb+ profiles). `echolens setup` names this
+# file in .env's COMPOSE_FILE for those profiles, so plain `docker compose up` uses it. By hand:
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+# Needs the NVIDIA driver and Docker's GPU support (Docker Desktop with WSL 2 on Windows, or
+# the NVIDIA Container Toolkit on Linux). Only the worker transcribes, so only it gets the GPU.
+services:
+  worker:
+    build:
+      context: ./backend
+      args:
+        EXTRAS: --extra local --extra gpu
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

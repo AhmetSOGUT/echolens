@@ -48,7 +48,8 @@ class FastEmbedEmbedder:
         self._model: Any = None
         self._lock = threading.Lock()
 
-    def _load(self) -> Any:
+    def load(self) -> Any:
+        """The model, downloaded on first use."""
         with self._lock:
             if self._model is None:
                 try:
@@ -70,7 +71,7 @@ class FastEmbedEmbedder:
             return self._model
 
     def _embed_sync(self, texts: Sequence[str]) -> list[list[float]]:
-        model = self._load()
+        model = self.load()
         return [vector.tolist() for vector in model.embed(list(texts))]
 
     async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:

@@ -17,12 +17,22 @@ dependencies = [
     # `metadata_errors` to av.open(), which PyAV 16 removed.
     "av>=11,<16",
     "yt-dlp>=2025.1",
+    "psutil>=7.2.2",
 ]
+
+[project.scripts]
+echolens = "echolens.cli:main"
 
 [project.optional-dependencies]
 local = [
     "faster-whisper>=1.1",
     "fastembed>=0.7",
+]
+# CUDA libraries for faster-whisper on an NVIDIA GPU (ctranslate2 4.5+ needs CUDA 12 and
+# cuDNN 9). Linux only: the GPU Docker image installs them; see docker-compose.gpu.yml.
+gpu = [
+    "nvidia-cublas-cu12>=12,<13; sys_platform == 'linux'",
+    "nvidia-cudnn-cu12>=9,<10; sys_platform == 'linux'",
 ]
 
 [dependency-groups]
@@ -33,6 +43,7 @@ dev = [
     "ruff>=0.8",
     "mypy>=1.13",
     "asyncpg-stubs>=0.30",
+    "types-psutil>=7.2.2.20261206",
 ]
 
 [build-system]

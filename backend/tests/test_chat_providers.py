@@ -19,6 +19,7 @@ from echolens.generators.chat import (
     ChatClient,
     ChatQueryRewriter,
     ChatSpeakerExtractor,
+    ollama_api,
 )
 from echolens.providers import ServedBy
 from echolens.rewriting import ConversationTurn
@@ -341,3 +342,40 @@ def test_a_replaced_setting_is_reported_rather_than_silently_ignored(
 
     with pytest.warns(UserWarning, match="ECHOLENS_TRANSCRIPTION_CHAIN"):
         Settings()
+
+
+async def test_ollama_answers_locally_through_its_openai_compatible_api_without_a_key() -> None:
+    fake = FakeGroq(["Machines will compose music [1]."])
+    settings = Settings(generation_chain=["ollama"], ollama_url="http://gpu-box:11434")
+    client = ChatClient(
+        ollama_api(settings.ollama_url),
+        api_key=None,
+        model="qwen2.5:7b",
+        transport=httpx.MockTransport(fake.handle),
+    )
+
+    pieces = [p async for p in ChatAnswerGenerator(client).stream("Q?", PASSAGES)]
+
+    assert pieces == ["Machines will compose music [1]."]
+    [request] = fake.requests
+    assert str(request.url) == "http://gpu-box:11434/v1/chat/completions"
+    assert "authorization" not in request.headers
+    assert [g.served_by for g in build_generators(settings)] == [ServedBy("ollama", "qwen2.5:7b")]
+
+
+async def test_ollama_not_running_or_without_the_model_is_unavailable() -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Connection refused", request=request)
+
+    not_running = ChatClient(
+        ollama_api("http://localhost:11434"),
+        api_key=None,
+        model="qwen2.5:7b",
+        transport=httpx.MockTransport(refuse),
+    )
+    with pytest.raises(GenerationUnavailable, match="Ollama isn't running"):
+        [p async for p in ChatAnswerGenerator(not_running).stream("Q?", PASSAGES)]
+
+    no_model = _client(FakeGroq([], status_code=404), api=ollama_api("http://localhost:11434"))
+    with pytest.raises(GenerationUnavailable, match="ollama pull"):
+        [p async for p in ChatAnswerGenerator(no_model).stream("Q?", PASSAGES)]
