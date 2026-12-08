@@ -60,6 +60,8 @@ Search is **hybrid**: it finds exact terms (names, acronyms, version numbers) as
 
 A public demo runs with **demo mode**: `ECHOLENS_READ_ONLY=true` refuses every request that would change the archive (adding, retrying, deleting, Collections) while browsing and asking still work, `ECHOLENS_ASK_RATE_LIMIT` caps each visitor's questions per minute (behind a hosting platform's proxy, set `ECHOLENS_TRUSTED_PROXIES=1` so visitors are told apart), and `ECHOLENS_EXAMPLE_QUESTIONS` lists questions the Ask screen suggests. The UI hides what read-only mode refuses, shows each Source's license and original link, and shows a "waking up" screen while a sleeping free backend starts. See [ADR 0007](docs/adr/0007-public-demo-mode.md).
 
+The demo is **deployed** by `scripts/deploy-demo.sh`, a wizard that walks the maintainer through the Hugging Face and Vercel accounts, the API keys, and the deployment itself: `echolens space deploy` puts the backend and the demo archive's bundle on a free Hugging Face Space, where PostgreSQL, Qdrant and Redis run in the same container, and the frontend runs on Vercel. Run it in Git Bash on Windows, or any shell elsewhere: `bash scripts/deploy-demo.sh`. See [ADR 0009](docs/adr/0009-demo-on-free-hosting.md).
+
 | Service | URL |
 |---|---|
 | Web UI | <http://localhost:3000> |

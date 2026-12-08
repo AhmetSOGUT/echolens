@@ -2,6 +2,8 @@
 .env.local
 .DS_Store
 __pycache__/
+# Archive bundles (`echolens archive export`): the demo's is uploaded to its Space, not committed.
+*.jsonl.gz
 *.pyc
 .venv/
 .pytest_cache/
