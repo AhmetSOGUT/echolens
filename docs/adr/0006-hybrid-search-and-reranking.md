@@ -40,6 +40,6 @@ Reranking 16 chunks on the CPU (Docker, 12 cores): 1.16 s with int8, 2.97 s at f
 ## Consequences
 
 - The seed set can't show what hybrid search and reranking add: dense bge-m3 already finds every passage first, so it only shows that they cost nothing in ranking. What it does show is the risk: unweighted fusion hurt cross-lingual questions badly. The exact-term gain is covered by a test (a version number the embedder can't see), and the demo corpus's golden set (#20) should repeat this comparison and revisit the weight.
-- A question now costs a reranker pass (about 1.5 s for 20 candidates on the CPU) on the local profiles.
+- A question now costs a reranker pass on the local profiles. It grows with chunk length: the seed set's short chunks take about 1.2 s for 16, but 11 full 45-second Turkish chunks from a real archive took 2.7 s (search itself took under 0.4 s, and generation most of the rest of an 11-second answer). Lowering `ECHOLENS_RERANK_CANDIDATES` trades recall for speed.
 - With a sparse ranking that has no threshold, a question sharing any term with the archive reaches the answer model even when nothing is relevant; the model's "not found" answer handles it, at the cost of a generation call.
 - Users upgrading must run `echolens reindex` once to get hybrid search; until then nothing breaks.
