@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 
 import httpx
 
-from echolens.generation import REPLY_FORMAT, CitableChunk, GenerationError
+from echolens.generation import REPLY_FORMAT, AnswerCutOff, CitableChunk, GenerationError
 from echolens.speakers import SpeakerExtractionError, Speakers
 from echolens.transcription import format_timestamp
 
@@ -35,10 +35,15 @@ def _user_prompt(question: str, passages: list[CitableChunk]) -> str:
     blocks = [
         f"[{p.number}] {p.source_title} "
         f"({format_timestamp(p.start_seconds)}-{format_timestamp(p.end_seconds)})"
-        f"{_speakers_line(p)}\n{p.text}"
+        f"{_language_line(p)}{_speakers_line(p)}\n{p.text}"
         for p in passages
     ]
     return "Passages:\n\n" + "\n\n".join(blocks) + f"\n\nQuestion: {question}"
+
+
+def _language_line(passage: CitableChunk) -> str:
+    """ "\nLanguage: en" for a passage whose transcript's language is known, else ""."""
+    return f"\nLanguage: {passage.language}" if passage.language else ""
 
 
 def _speakers_line(passage: CitableChunk) -> str:
@@ -118,7 +123,7 @@ def _delta_content(data: str) -> str:
             raise GenerationError("Groq stopped with an error while answering.")
         [choice] = chunk["choices"]
         if choice.get("finish_reason") == "length":
-            raise GenerationError("Groq's answer was cut off at its length limit.")
+            raise AnswerCutOff("Groq's answer was cut off at its length limit.")
         content = choice["delta"].get("content")
     except (ValueError, LookupError, TypeError, AttributeError) as exc:
         raise GenerationError("Groq returned an unexpected response.") from exc

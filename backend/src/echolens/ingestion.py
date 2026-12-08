@@ -75,6 +75,7 @@ class CitedSource:
     channel: str | None
     video_id: str | None
     speakers: Speakers
+    language: str | None  # the transcript's language code, when known
 
 
 @dataclass(frozen=True)
@@ -232,7 +233,7 @@ async def get_cited_sources(
     pool: asyncpg.Pool, source_ids: set[uuid.UUID]
 ) -> dict[uuid.UUID, CitedSource]:
     rows = await pool.fetch(
-        "SELECT id, title, kind, channel, video_id, hosts, guests FROM sources "
+        "SELECT id, title, kind, channel, video_id, hosts, guests, language FROM sources "
         "WHERE id = ANY($1::uuid[])",
         list(source_ids),
     )
@@ -243,6 +244,7 @@ async def get_cited_sources(
             channel=row["channel"],
             video_id=row["video_id"],
             speakers=_speakers(row),
+            language=row["language"],
         )
         for row in rows
     }

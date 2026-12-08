@@ -7,10 +7,11 @@ import re
 from collections.abc import AsyncIterator, Sequence
 from datetime import date
 from pathlib import Path
+from typing import ClassVar
 
 import anyio
 
-from echolens.generation import NO_ANSWER, CitableChunk
+from echolens.generation import NO_ANSWER, TRANSLATIONS, CitableChunk
 from echolens.sources import VideoMetadata
 from echolens.speakers import Speakers
 from echolens.transcription import Transcript, TranscriptionError, TranscriptSegment
@@ -157,16 +158,23 @@ class FakeSpeakerExtractor:
 
 class FakeEmbedder:
     """Deterministic stand-in for bge-m3: a hashed bag of words, so texts that share words
-    are similar and texts that share none score 0."""
+    are similar and texts that share none score 0. Like bge-m3 it is multilingual, if only
+    for the few Turkish words in `TURKISH`: each counts as its English translation."""
 
     DIMENSION = 4096
+    TURKISH: ClassVar[dict[str, str]] = {
+        "gömmeler": "embeddings",
+        "nerede": "where",
+        "saklanıyor": "keeps",
+    }
 
     def __init__(self, *, error: Exception | None = None) -> None:
         self.error = error
 
     def _vector(self, text: str) -> list[float]:
         vector = [0.0] * self.DIMENSION
-        for word in re.findall(r"\w+", text.lower()):
+        for turkish_or_english in re.findall(r"\w+", text.lower()):
+            word = self.TURKISH.get(turkish_or_english, turkish_or_english)
             bucket = int(hashlib.md5(word.encode()).hexdigest(), 16) % self.DIMENSION
             vector[bucket] += 1.0
         norm = math.sqrt(sum(v * v for v in vector)) or 1.0
@@ -185,7 +193,10 @@ class FakeGenerator:
     """Deterministic stand-in for the LLM: answers from the top passage and cites it, or
     reports that the passages don't answer the question. Streams its reply word by word, or
     as the given `reply` pieces; `error_after` pieces in, it fails with `error` (at once when
-    `error_after` is 0)."""
+    `error_after` is 0).
+
+    A question with Turkish letters is answered in Turkish ("Arşive göre: …"), and a cited
+    passage in another language is "translated" by prefixing it with "(Türkçe) "."""
 
     def __init__(
         self,
@@ -205,6 +216,11 @@ class FakeGenerator:
         self.calls.append((question, passages))
         top = passages[0]
         reply = f"{top.text} [{top.number}]" if self.found else NO_ANSWER
+        if self.found and re.search("[çğıöşü]", question.lower()):
+            translated = top.text if top.language == "tr" else f"(Türkçe) {top.text}"
+            reply = f"Arşive göre: {translated} [{top.number}]"
+            if top.language != "tr":
+                reply += f"\n{TRANSLATIONS}\n[{top.number}] {translated}"
         pieces = self.reply or re.findall(r"\S+\s*", reply)
         for sent, word in enumerate(pieces):
             if self.error and sent == self.error_after:
