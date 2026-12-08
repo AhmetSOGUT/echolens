@@ -11,6 +11,7 @@ from echolens.chunk_index import ChunkIndex
 from echolens.config import Settings
 from echolens.embedders import build_embedder
 from echolens.generators import build_speaker_extractors
+from echolens.logs import configure_logging
 from echolens.queue import INGEST_TASK, redis_settings
 from echolens.transcribers import build_transcribers
 from echolens.youtube import YtDlpResolver
@@ -85,9 +86,10 @@ def build_worker(
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    settings = Settings()
+    configure_logging(settings.log_format)
     # arq binds the worker to the event loop at construction, so let it run its own loop.
-    build_worker(Settings()).run()
+    build_worker(settings).run()
 
 
 if __name__ == "__main__":

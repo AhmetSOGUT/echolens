@@ -11,9 +11,10 @@ import asyncpg
 from fastapi import FastAPI, Form, HTTPException, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
+from opentelemetry.trace import TracerProvider
 from pydantic import BaseModel, Field, field_validator
 
-from echolens import asking, db, ingestion, source_collections
+from echolens import asking, db, ingestion, source_collections, telemetry
 from echolens.chunk_index import ChunkIndex
 from echolens.config import Settings
 from echolens.embedders import build_embedder
@@ -291,13 +292,19 @@ def create_app(
     generators: Sequence[AnswerGenerator] | None = None,
     youtube: YouTubeResolver | None = None,
     rewriters: Sequence[QueryRewriter] | None = None,
+    tracer_provider: TracerProvider | None = None,
 ) -> FastAPI:
-    """The EchoLens API. Providers default to the configured ones; tests pass fakes."""
+    """The EchoLens API. Providers default to the configured ones; tests pass fakes. Traces
+    go to `tracer_provider`, by default to the configured backend; with none, nowhere."""
     settings = settings or Settings()
     embedder = embedder or build_embedder(settings)
     generators = generators or build_generators(settings)
     rewriters = rewriters or build_rewriters(settings)
     youtube = youtube or YtDlpResolver(max_duration_seconds=settings.max_video_seconds)
+    owned_tracer_provider = None
+    if tracer_provider is None:
+        tracer_provider = owned_tracer_provider = telemetry.build_tracer_provider(settings)
+    tracer = telemetry.tracer(tracer_provider)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -310,6 +317,8 @@ def create_app(
             await app.state.index.close()
             await app.state.queue.aclose()
             await app.state.pool.close()
+            if owned_tracer_provider is not None:
+                owned_tracer_provider.shutdown()  # sends the spans still waiting
 
     app = FastAPI(title="EchoLens", version="0.1.0", lifespan=lifespan)
     app.add_middleware(
@@ -516,6 +525,7 @@ def create_app(
             source_ids=source_ids,
             history=_recent_turns(body.history, settings.ask_history_turns),
             rewriters=rewriters,
+            tracer=tracer,
         )
         if "text/event-stream" in request.headers.get("accept", ""):
             return StreamingResponse(

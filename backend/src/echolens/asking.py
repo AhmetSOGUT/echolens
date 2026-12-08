@@ -1,12 +1,14 @@
 """Ask: retrieve the chunks relevant to a question and answer from them with Citations."""
 
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass
 
 import asyncpg
+from opentelemetry.trace import Span, Tracer
 
-from echolens import ingestion
+from echolens import ingestion, telemetry
 from echolens.chunk_index import ChunkIndex, ScoredChunk
 from echolens.embedding import Embedder
 from echolens.generation import (
@@ -25,6 +27,7 @@ from echolens.providers import (
 )
 from echolens.rewriting import ConversationTurn, QueryRewriter
 from echolens.sources import SourceKind
+from echolens.telemetry import record_served_by, stage
 
 NOT_FOUND = "I couldn't find an answer to that in the archive."
 
@@ -88,6 +91,7 @@ async def ask_streaming(
     source_ids: set[uuid.UUID] | None = None,
     history: Sequence[ConversationTurn] = (),
     rewriters: Sequence[QueryRewriter],
+    tracer: Tracer | None = None,
 ) -> AsyncIterator[AnswerDelta | Answer]:
     """Answer from the archive only: from the given Sources, or from all of them when
     `source_ids` is None. A follow-up, a question asked after the conversation's earlier
@@ -96,29 +100,76 @@ async def ask_streaming(
     Yields the answer's text in pieces as it is
     generated, then the Answer with its Citations, always last. When nothing relevant is
     retrieved, or the generator finds the evidence insufficient, the Answer is NOT_FOUND;
-    its text replaces any pieces streamed before."""
+    its text replaces any pieces streamed before.
+
+    Each question is traced with `tracer`: an `ask` span, with a child span per stage
+    (rewrite, retrieve, generate) naming the provider that served it."""
+    tracer = tracer or telemetry.tracer(None)
+    with stage(tracer, "ask") as root:
+        # Closed with the outer generator (a client that stopped reading), so the stage
+        # span it holds open ends before the `ask` span.
+        events = _ask(
+            question,
+            pool=pool,
+            embedder=embedder,
+            index=index,
+            generators=generators,
+            top_k=top_k,
+            min_score=min_score,
+            source_ids=source_ids,
+            history=history,
+            rewriters=rewriters,
+            tracer=tracer,
+            root=root,
+        )
+        async with aclosing(events):
+            async for event in events:
+                if isinstance(event, Answer):
+                    root.set_attribute("echolens.found", event.found)
+                yield event
+
+
+async def _ask(
+    question: str,
+    *,
+    pool: asyncpg.Pool,
+    embedder: Embedder,
+    index: ChunkIndex,
+    generators: Sequence[AnswerGenerator],
+    top_k: int,
+    min_score: float,
+    source_ids: set[uuid.UUID] | None,
+    history: Sequence[ConversationTurn],
+    rewriters: Sequence[QueryRewriter],
+    tracer: Tracer,
+    root: Span,
+) -> AsyncGenerator[AnswerDelta | Answer]:
     if source_ids is not None and not source_ids:
         yield _not_found(None)  # nothing to search: no need to rewrite a follow-up
         return
     rewritten_query = None
     if history:
-        try:
-            rewritten_query, _ = await first_available(
-                "query rewriting", rewriters, lambda r: r.rewrite(question, history)
-            )
-        except ProvidersExhausted as exc:
-            raise GenerationError(str(exc)) from exc
+        with stage(tracer, "rewrite", root) as span:
+            try:
+                rewritten_query, served_by = await first_available(
+                    "query rewriting", rewriters, lambda r: r.rewrite(question, history)
+                )
+            except ProvidersExhausted as exc:
+                raise GenerationError(str(exc)) from exc
+            record_served_by(span, served_by)
         question = rewritten_query
-    hits = await index.search(
-        await embedder.embed_query(question), limit=top_k, source_ids=source_ids
-    )
-    hits = [h for h in hits if h.score >= min_score]
-    sources = await ingestion.get_cited_sources(pool, {h.source_id for h in hits})
-    # A Source deleted after indexing is missing; its chunks are no longer evidence.
-    retrieved: dict[int, tuple[ScoredChunk, CitedSource]] = {
-        number: (hit, sources[hit.source_id])
-        for number, hit in enumerate((h for h in hits if h.source_id in sources), start=1)
-    }
+    with stage(tracer, "retrieve", root) as span:
+        hits = await index.search(
+            await embedder.embed_query(question), limit=top_k, source_ids=source_ids
+        )
+        hits = [h for h in hits if h.score >= min_score]
+        sources = await ingestion.get_cited_sources(pool, {h.source_id for h in hits})
+        # A Source deleted after indexing is missing; its chunks are no longer evidence.
+        retrieved: dict[int, tuple[ScoredChunk, CitedSource]] = {
+            number: (hit, sources[hit.source_id])
+            for number, hit in enumerate((h for h in hits if h.source_id in sources), start=1)
+        }
+        span.set_attribute("echolens.retrieved_chunks", len(retrieved))
     if not retrieved:
         yield _not_found(rewritten_query)
         return
@@ -137,22 +188,25 @@ async def ask_streaming(
         for number, (hit, source) in retrieved.items()
     ]
     reader = AnswerReader(passages)
-    try:
-        pieces, served_by = await stream_first_available(
-            "answer", generators, lambda generator: generator.stream(question, passages)
-        )
-    except ProvidersExhausted as exc:
-        raise GenerationError(str(exc)) from exc
-    try:
-        async for piece in pieces:
-            if shown := reader.feed(piece):
-                yield AnswerDelta(shown)
-    except AnswerCutOff:
-        if not reader.answer_complete:
-            raise
-        generated = reader.finish(cut_off=True)  # only translations were cut off
-    else:
-        generated = reader.finish()
+    with stage(tracer, "generate", root) as span:
+        try:
+            pieces, served_by = await stream_first_available(
+                "answer", generators, lambda generator: generator.stream(question, passages)
+            )
+        except ProvidersExhausted as exc:
+            raise GenerationError(str(exc)) from exc
+        record_served_by(span, served_by)
+        try:
+            async for piece in pieces:
+                if shown := reader.feed(piece):
+                    yield AnswerDelta(shown)
+        except AnswerCutOff:
+            if not reader.answer_complete:
+                raise
+            generated = reader.finish(cut_off=True)  # only translations were cut off
+        else:
+            generated = reader.finish()
+        span.set_attribute("echolens.found", generated.found)
     if not generated.found:
         yield _not_found(rewritten_query, served_by)
         return
