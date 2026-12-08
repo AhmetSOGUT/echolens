@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Fragment, useEffect, useState } from "react";
 
+import { useDeployment } from "@/components/backend-gate";
 import { CollectionSelect, useCollectionChoice } from "@/components/collections";
 import {
   ArrowLeftIcon,
@@ -93,6 +94,7 @@ export function AskView() {
   const [player, setPlayer] = useState<{ turn: number; position: PlayerPosition } | null>(null);
   const [collections, setCollections] = useState<Collection[]>([]);
   const collection = useCollectionChoice(collections);
+  const examples = useDeployment().example_questions;
 
   useEffect(() => {
     // Without the list, questions still search the whole archive.
@@ -111,10 +113,13 @@ export function AskView() {
     }));
   }
 
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
+  function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const asked = question.trim();
-    if (!asked) return;
+    void ask(question.trim());
+  }
+
+  async function ask(asked: string) {
+    if (!asked || pending !== null) return;
     const history = historyOf(turns);
     setPending(asked);
     setQuestion("");
@@ -165,7 +170,7 @@ export function AskView() {
         </div>
       </div>
 
-      {empty && <AskEmptyState />}
+      {empty && <AskEmptyState examples={examples} onAsk={ask} />}
 
       {turns.length > 0 && (
         <ol className="space-y-10">
@@ -259,7 +264,7 @@ const HINTS = [
   { icon: MessageIcon, text: "Ask follow-ups: the conversation is remembered until you start a new one." },
 ];
 
-function AskEmptyState() {
+function AskEmptyState({ examples, onAsk }: { examples: string[]; onAsk: (question: string) => void }) {
   return (
     <EmptyState
       data-testid="ask-empty"
@@ -274,6 +279,25 @@ function AskEmptyState() {
           </li>
         ))}
       </ul>
+      {examples.length > 0 && (
+        <div className="mt-6 text-left">
+          <h2 className={EYEBROW}>Try asking</h2>
+          <ul className="mt-2 flex flex-col gap-2">
+            {examples.map((example) => (
+              <li key={example}>
+                <button
+                  type="button"
+                  onClick={() => onAsk(example)}
+                  className={`${buttonClass("secondary")} w-full justify-start! py-2 text-left whitespace-normal!`}
+                >
+                  <MessageIcon className="size-4 shrink-0 text-fg-muted" />
+                  {example}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </EmptyState>
   );
 }

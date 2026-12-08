@@ -37,6 +37,18 @@ class Settings(BaseSettings):
     # warns about those that aren't Creative Commons; "cc-only" (the public demo) refuses them.
     license_policy: LicensePolicy = "warn"
 
+    # The public demo (docs/adr/0007-public-demo-mode.md).
+    # Refuse every request that could change the archive; browsing and asking still work.
+    read_only: bool = False
+    # How many questions each client may ask per minute; 0: unlimited.
+    ask_rate_limit: int = 0
+    # How many proxies in front of the API append the address they saw to X-Forwarded-For
+    # (a hosting platform's proxy: 1). Clients are told apart by the address the outermost
+    # one saw; with 0 the header is ignored, as anyone can send one.
+    trusted_proxies: int = 0
+    # Questions the UI suggests, a JSON list: e.g. ["Hibrit arama nedir?", "What is RAG?"]
+    example_questions: list[str] = []
+
     # Provider chains, comma-separated, tried in order: when a provider's rate limit or quota
     # is hit, or it isn't set up (no API key), the next one takes over.
     transcription_chain: Annotated[list[TranscriptionProvider], NoDecode] = ["faster-whisper"]

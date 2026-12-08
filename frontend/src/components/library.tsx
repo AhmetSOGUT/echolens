@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useCanEdit } from "@/components/backend-gate";
 import { CollectionSelect, CollectionsPanel, useCollectionChoice } from "@/components/collections";
 import {
   AlertIcon,
@@ -23,7 +24,15 @@ import {
   UploadIcon,
   XIcon,
 } from "@/components/ui";
-import { api, IN_PROGRESS, isPlaylistUrl, type Collection, type JobStatus, type Source } from "@/lib/api";
+import {
+  api,
+  describeLicense,
+  IN_PROGRESS,
+  isPlaylistUrl,
+  type Collection,
+  type JobStatus,
+  type Source,
+} from "@/lib/api";
 
 const POLL_INTERVAL_MS = 2000;
 
@@ -72,6 +81,7 @@ export function Library({ aside }: { aside?: React.ReactNode }) {
   // Counts finished refreshes, so polling continues even when a refresh changes nothing
   // (e.g. the same error twice in a row).
   const [refreshes, setRefreshes] = useState(0);
+  const canEdit = useCanEdit();
 
   const refresh = useCallback(async () => {
     try {
@@ -104,9 +114,12 @@ export function Library({ aside }: { aside?: React.ReactNode }) {
     // right; on a narrow one the Sources come between them, before the system status.
     <div className="grid items-start gap-6 lg:grid-cols-[22rem_minmax(0,1fr)]">
       <div className="space-y-6">
-        <YouTubeForm collections={collections} onAdded={refresh} />
-        <UploadForm collections={collections} onUploaded={refresh} />
-        <CollectionsPanel collections={collections} onChanged={refresh} />
+        {!canEdit && <ReadOnlyNotice />}
+        {canEdit && <YouTubeForm collections={collections} onAdded={refresh} />}
+        {canEdit && <UploadForm collections={collections} onUploaded={refresh} />}
+        {(canEdit || collections.length > 0) && (
+          <CollectionsPanel collections={collections} onChanged={refresh} />
+        )}
       </div>
       <Panel
         title="Sources"
@@ -128,8 +141,9 @@ export function Library({ aside }: { aside?: React.ReactNode }) {
         {sources?.length === 0 && (
           <div className="mt-4">
             <EmptyState icon={<LibraryIcon className="size-5" />} title="No sources yet">
-              Add a YouTube video or playlist, or upload an audio or video file. Each one is
-              transcribed and indexed so you can ask about it.
+              {!canEdit
+                ? "Nothing has been added to this archive yet."
+                : "Add a YouTube video or playlist, or upload an audio or video file. Each one is transcribed and indexed so you can ask about it."}
             </EmptyState>
           </div>
         )}
@@ -141,6 +155,20 @@ export function Library({ aside }: { aside?: React.ReactNode }) {
       </Panel>
       {aside && <div className="lg:col-start-1">{aside}</div>}
     </div>
+  );
+}
+
+function ReadOnlyNotice() {
+  return (
+    <Panel title="Public demo">
+      <p className="mt-2 text-sm leading-6 text-fg-muted">
+        This is a read-only demo: browse the recordings and ask them anything, in any language.
+        To add your own, run EchoLens yourself.
+      </p>
+      <Link href="/ask" className={`${buttonClass("primary")} mt-4 w-full`}>
+        Try a question
+      </Link>
+    </Panel>
   );
 }
 
@@ -171,6 +199,7 @@ function SourceRow({
   collections: Collection[];
   onChanged: () => void;
 }) {
+  const canEdit = useCanEdit();
   const KindIcon = source.kind === "youtube" ? LibraryIcon : FileTextIcon;
   return (
     <li className="flex flex-col gap-3 py-4 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
@@ -208,6 +237,9 @@ function SourceRow({
               "Uploaded recording"
             )}
           </p>
+          {source.video && (
+            <p className="mt-0.5 text-sm text-fg-muted">{describeLicense(source.video.license)}</p>
+          )}
           {(source.hosts.length > 0 || source.guests.length > 0) && (
             <p className="mt-0.5 text-sm text-fg-muted">
               {[
@@ -229,8 +261,8 @@ function SourceRow({
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2 pl-13 sm:flex-nowrap sm:pl-0">
         <StatusBadge status={source.status} />
-        {source.status === "failed" && <RetryButton source={source} onRetried={onChanged} />}
-        <DeleteSourceButton source={source} onDeleted={onChanged} />
+        {canEdit && source.status === "failed" && <RetryButton source={source} onRetried={onChanged} />}
+        {canEdit && <DeleteSourceButton source={source} onDeleted={onChanged} />}
       </div>
     </li>
   );
@@ -314,6 +346,7 @@ function SourceCollections({
   collections: Collection[];
   onRemoved: () => void;
 }) {
+  const canEdit = useCanEdit();
   const [error, setError] = useState<string | null>(null);
   const names = new Map(collections.map((c) => [c.id, c.name]));
   const memberships = source.collection_ids.filter((id) => names.has(id));
@@ -334,17 +367,19 @@ function SourceCollections({
       {memberships.map((id) => (
         <span
           key={id}
-          className="inline-flex items-center gap-0.5 rounded-full border border-border bg-surface-muted py-0.5 pr-0.5 pl-2.5 text-xs text-fg-muted"
+          className={`inline-flex items-center gap-0.5 rounded-full border border-border bg-surface-muted pl-2.5 text-xs text-fg-muted ${canEdit ? "py-0.5 pr-0.5" : "py-1 pr-2.5"}`}
         >
           {names.get(id)}
-          <button
-            type="button"
-            onClick={() => remove(id)}
-            aria-label={`Remove ${source.title} from ${names.get(id)}`}
-            className="flex size-8 cursor-pointer items-center justify-center rounded-full sm:size-6 hover:bg-border-strong hover:text-fg"
-          >
-            <XIcon className="size-3" />
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => remove(id)}
+              aria-label={`Remove ${source.title} from ${names.get(id)}`}
+              className="flex size-8 cursor-pointer items-center justify-center rounded-full sm:size-6 hover:bg-border-strong hover:text-fg"
+            >
+              <XIcon className="size-3" />
+            </button>
+          )}
         </span>
       ))}
       {error && <span role="alert" className="text-xs text-danger">{error}</span>}

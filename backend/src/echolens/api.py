@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, field_validator
 from echolens import asking, db, ingestion, source_collections, telemetry
 from echolens.chunk_index import ChunkIndex
 from echolens.config import Settings
+from echolens.demo import RateLimiter, ReadOnlyMiddleware, client_address, retry_after
 from echolens.embedders import build_embedder
 from echolens.embedding import Embedder, EmbeddingError
 from echolens.generation import AnswerGenerator, GenerationError
@@ -166,6 +167,12 @@ class CollectionOut(BaseModel):
     @classmethod
     def of(cls, collection: Collection) -> "CollectionOut":
         return cls(**collection.__dict__)
+
+
+class DeploymentOut(BaseModel):
+    # Every request that could change the archive is refused (the public demo).
+    read_only: bool
+    example_questions: list[str]
 
 
 class YouTubeIn(BaseModel):
@@ -327,6 +334,9 @@ def create_app(
                 owned_tracer_provider.shutdown()  # sends the spans still waiting
 
     app = FastAPI(title="EchoLens", version="0.1.0", lifespan=lifespan)
+    if settings.read_only:
+        # Added before CORS, so CORS wraps it and browsers can read its refusals.
+        app.add_middleware(ReadOnlyMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -357,6 +367,28 @@ def create_app(
         if not is_ready:
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         return {"status": "ready" if is_ready else "not_ready", "checks": checks}
+
+    @app.get("/deployment")
+    async def deployment() -> DeploymentOut:
+        """What the UI should offer: whether the archive can be changed (the public demo is
+        read-only), and the questions to suggest."""
+        return DeploymentOut(
+            read_only=settings.read_only, example_questions=settings.example_questions
+        )
+
+    ask_limiter = RateLimiter(settings.ask_rate_limit) if settings.ask_rate_limit > 0 else None
+
+    def limit_asks(request: Request) -> None:
+        if ask_limiter is None:
+            return
+        wait = ask_limiter.hit(client_address(request, settings.trusted_proxies))
+        if wait is not None:
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                f"Too many questions: this EchoLens allows {ask_limiter.limit} questions per "
+                f"minute per visitor. Try again in {retry_after(wait)} seconds.",
+                headers={"Retry-After": retry_after(wait)},
+            )
 
     async def queue(request: Request, source: Source, job: IngestionJob) -> IngestionStarted:
         """Queue a Source's ingestion job; if that fails, the job fails (and can be retried)."""
@@ -517,6 +549,7 @@ def create_app(
         question = body.question.strip()
         if not question:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The question is empty.")
+        limit_asks(request)
         source_ids = None
         if body.collection_id is not None:
             source_ids = await source_collections.source_ids(_pool(request), body.collection_id)

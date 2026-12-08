@@ -45,12 +45,15 @@ COLLECTED_VIDEO_ID = "e2eCollect1"
 CONVERSATION_VIDEO_ID = "e2eConvo001"
 # A video the design test looks at every screen with: a gardening talk under its own title.
 DESIGN_VIDEO_ID = "e2eDesign01"
+# A video the demo test checks the attribution of: a gardening talk under its own title.
+DEMO_VIDEO_ID = "e2eDemo0001"
 TITLES = {
     "e2eSteady01": "Steady talk",
     FLAKY_VIDEO_ID: "Flaky talk",
     COLLECTED_VIDEO_ID: "Collected talk",
     CONVERSATION_VIDEO_ID: "Conversation recording",
     DESIGN_VIDEO_ID: "Design talk",
+    DEMO_VIDEO_ID: "Demo talk",
 }
 # The playlist's talks are about something else, so they never tie with the search talk
 # in another test's answer.
@@ -94,8 +97,8 @@ class E2EYouTubeResolver(FakeYouTubeResolver):
 
 
 class E2ETranscriber(FakeTranscriber):
-    """The fake Whisper: the playlist's talks and the design test's are about gardening, the
-    conversation test's about bees, any other video is the search talk."""
+    """The fake Whisper: the playlist's talks and the design and demo tests' are about
+    gardening, the conversation test's about bees, any other video is the search talk."""
 
     def __init__(self) -> None:
         super().__init__(transcript=SEARCH_TALK)
@@ -103,7 +106,7 @@ class E2ETranscriber(FakeTranscriber):
     async def transcribe(self, media_path: Path) -> Transcript:
         transcript = await super().transcribe(media_path)
         video_id = await anyio.Path(media_path).read_text()
-        if video_id in PLAYLIST.video_ids or video_id == DESIGN_VIDEO_ID:
+        if video_id in PLAYLIST.video_ids or video_id in (DESIGN_VIDEO_ID, DEMO_VIDEO_ID):
             return GARDENING_TALK
         if video_id == CONVERSATION_VIDEO_ID:
             return BEES_TALK

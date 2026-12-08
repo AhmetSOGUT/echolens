@@ -34,6 +34,24 @@ export type Source = {
   collection_ids: string[];
 };
 
+/** What this EchoLens offers: the public demo is read-only and suggests questions. */
+export type Deployment = {
+  /** Nothing in the archive can be changed: no adding, retrying or deleting. */
+  read_only: boolean;
+  example_questions: string[];
+};
+
+/** What the API's readiness check reports. */
+export type Readiness = {
+  status: "ready" | "not_ready";
+  checks: Record<string, string>;
+};
+
+/** "License: …", as the platform reports it; null means YouTube reports none. */
+export function describeLicense(license: string | null): string {
+  return `License: ${license ?? "Standard YouTube License"}`;
+}
+
 /** A named group of Sources that questions can be scoped to. */
 export type Collection = {
   id: string;
@@ -167,6 +185,8 @@ async function requestNoContent(path: string, init: RequestInit): Promise<void> 
 }
 
 export const api = {
+  /** Answered by the API alone, with no dependency checked: whether it is up at all. */
+  getDeployment: (signal?: AbortSignal) => request<Deployment>("/deployment", { signal }),
   listSources: () => request<Source[]>("/sources"),
   getSource: (id: string) => request<Source>(`/sources/${id}`),
   getTranscript: (id: string) => request<Transcript>(`/sources/${id}/transcript`),

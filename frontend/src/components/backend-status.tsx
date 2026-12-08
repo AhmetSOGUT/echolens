@@ -3,14 +3,9 @@
 import { useEffect, useState } from "react";
 
 import { Panel, Spinner } from "@/components/ui";
-import { API_URL } from "@/lib/api";
+import { API_URL, type Readiness } from "@/lib/api";
 
 const POLL_INTERVAL_MS = 5000;
-
-type Readiness = {
-  status: "ready" | "not_ready";
-  checks: Record<string, string>;
-};
 
 type State =
   | { kind: "loading" }
