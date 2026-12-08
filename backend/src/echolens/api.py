@@ -1,3 +1,4 @@
+import json
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -8,7 +9,7 @@ import anyio
 import asyncpg
 from fastapi import FastAPI, Form, HTTPException, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from echolens import asking, db, ingestion, source_collections
@@ -186,6 +187,40 @@ class AnswerOut(BaseModel):
     found: bool
     answer: str
     citations: list[CitationOut]
+
+    @classmethod
+    def of(cls, answer: asking.Answer) -> "AnswerOut":
+        return cls(
+            found=answer.found,
+            answer=answer.text,
+            citations=[CitationOut(**c.__dict__) for c in answer.citations],
+        )
+
+
+_ASK_STREAM = """\
+With `Accept: text/event-stream`, Server-Sent Events: `delta` events, each `{"text": "..."}`, \
+the next piece of the answer as it is written; then one `answer` event, the AnswerOut, whose \
+`answer` is the final text (it replaces the pieces: when the answer turns out not to be \
+found, it is the not-found message). A failure ends the stream with an `error` event, \
+`{"detail": "..."}`, instead."""
+
+
+def _sse(event: str, data: object) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+async def _server_sent_events(
+    events: AsyncIterator[asking.AnswerDelta | asking.Answer],
+) -> AsyncIterator[str]:
+    """The Ask stream as Server-Sent Events (see `_ASK_STREAM`)."""
+    try:
+        async for event in events:
+            if isinstance(event, asking.AnswerDelta):
+                yield _sse("delta", {"text": event.text})
+            else:
+                yield _sse("answer", AnswerOut.of(event).model_dump(mode="json"))
+    except (EmbeddingError, GenerationError) as exc:
+        yield _sse("error", {"detail": str(exc)})
 
 
 def _pool(request: Request) -> asyncpg.Pool:
@@ -405,34 +440,43 @@ def create_app(
             segments=[SegmentOut(**s.__dict__) for s in segments],
         )
 
-    @app.post("/ask")
-    async def ask(request: Request, body: AskIn) -> AnswerOut:
+    @app.post(
+        "/ask",
+        response_model=AnswerOut,
+        responses={200: {"content": {"text/event-stream": {}}, "description": _ASK_STREAM}},
+    )
+    async def ask(request: Request, body: AskIn) -> Response:
         """Answer a question from the archive, or from one Collection, with a Citation for
-        every claim."""
+        every claim. With `Accept: text/event-stream` the answer streams as it is written."""
         question = body.question.strip()
         if not question:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The question is empty.")
         source_ids = None
         if body.collection_id is not None:
             source_ids = await source_collections.source_ids(_pool(request), body.collection_id)
-        try:
-            answer = await asking.ask(
-                question,
-                pool=_pool(request),
-                embedder=embedder,
-                index=request.app.state.index,
-                generator=generator,
-                top_k=settings.ask_top_k,
-                min_score=settings.ask_min_score,
-                source_ids=source_ids,
+        events = asking.ask_streaming(
+            question,
+            pool=_pool(request),
+            embedder=embedder,
+            index=request.app.state.index,
+            generator=generator,
+            top_k=settings.ask_top_k,
+            min_score=settings.ask_min_score,
+            source_ids=source_ids,
+        )
+        if "text/event-stream" in request.headers.get("accept", ""):
+            return StreamingResponse(
+                _server_sent_events(events),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
             )
+        try:
+            async for event in events:
+                if isinstance(event, asking.Answer):
+                    return JSONResponse(AnswerOut.of(event).model_dump(mode="json"))
         except (EmbeddingError, GenerationError) as exc:
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
-        return AnswerOut(
-            found=answer.found,
-            answer=answer.text,
-            citations=[CitationOut(**c.__dict__) for c in answer.citations],
-        )
+        raise AssertionError("ask_streaming ends with an Answer")
 
     def collection_name(body: CollectionIn) -> str:
         name = body.name.strip()

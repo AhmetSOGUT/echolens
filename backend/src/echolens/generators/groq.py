@@ -2,18 +2,18 @@
 and speaker name extraction."""
 
 import json
-import re
-from typing import Any
+from collections.abc import AsyncIterator
 
 import httpx
 
-from echolens.generation import CitableChunk, GeneratedAnswer, GenerationError
+from echolens.generation import REPLY_FORMAT, CitableChunk, GenerationError
 from echolens.speakers import SpeakerExtractionError, Speakers
 from echolens.transcription import format_timestamp
 
 API_URL = "https://api.groq.com/openai/v1/chat/completions"
 
-SYSTEM_PROMPT = """\
+SYSTEM_PROMPT = (
+    """\
 You answer questions about a video and podcast archive using ONLY the numbered passages \
 the user provides. Each passage is an excerpt of a recording's transcript. Transcripts \
 don't say who is speaking; a passage may list the recording's host(s) and guest(s), as \
@@ -25,12 +25,10 @@ Rules:
 - Answer in the language of the question.
 - Asked who said something, answer from the listed host(s) and guest(s), and say that it \
 is inferred from who appears in the recording, not certain.
-- If the passages don't contain the answer, set "found" to false and leave "answer" empty.
 
-Reply with a JSON object only:
-{"found": true|false, "answer": "<answer with [n] markers>", "citations": [<cited numbers>]}"""
-
-_MARKER = re.compile(r"\[(\d+)\]")
+"""
+    + REPLY_FORMAT
+)
 
 
 def _user_prompt(question: str, passages: list[CitableChunk]) -> str:
@@ -53,29 +51,6 @@ def _speakers_line(passage: CitableChunk) -> str:
     return "\n" + "; ".join(roles) if roles else ""
 
 
-def parse_answer(content: str, passages: list[CitableChunk]) -> GeneratedAnswer:
-    """Read the model's JSON reply. An answer that cites no real passage counts as not found:
-    an uncited claim isn't grounded."""
-    try:
-        data: dict[str, Any] = json.loads(content)
-    except json.JSONDecodeError as exc:
-        raise GenerationError("The language model returned an unreadable answer.") from exc
-
-    if not isinstance(data, dict):
-        raise GenerationError("The language model returned an unreadable answer.")
-    valid = {p.number for p in passages}
-    # Drop markers that point at no retrieved chunk, so every marker left has a Citation.
-    text = _MARKER.sub(
-        lambda m: m.group(0) if int(m.group(1)) in valid else "", str(data.get("answer") or "")
-    ).strip()
-    claimed = [n for n in data.get("citations") or [] if type(n) is int]
-    marked = [int(n) for n in _MARKER.findall(text)]
-    cited = [n for n in dict.fromkeys(marked + claimed) if n in valid]
-    if data.get("found") is not True or not text or not cited:
-        return GeneratedAnswer(found=False, text="", cited=[])
-    return GeneratedAnswer(found=True, text=text, cited=cited)
-
-
 async def _chat_json(
     *,
     api_key: str | None,
@@ -86,34 +61,96 @@ async def _chat_json(
     transport: httpx.AsyncBaseTransport | None,
 ) -> str:
     """Ask a Groq-hosted model for a JSON object; returns its raw content."""
-    if not api_key:
-        raise GenerationError("Groq needs an API key: set ECHOLENS_GROQ_API_KEY.")
     try:
         async with httpx.AsyncClient(timeout=timeout_seconds, transport=transport) as client:
             response = await client.post(
                 API_URL,
-                headers={"Authorization": f"Bearer {api_key}"},
+                headers=_headers(api_key),
                 json={
                     "model": model,
                     "temperature": 0.2,
                     "response_format": {"type": "json_object"},
-                    "messages": [
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": user},
-                    ],
+                    "messages": _messages(system, user),
                 },
             )
     except httpx.HTTPError as exc:
-        raise GenerationError(f"Could not reach Groq: {type(exc).__name__}.") from exc
-
-    if response.status_code == 429:
-        raise GenerationError("Groq's rate limit was reached. Try again later.")
-    if response.status_code >= 400:
-        raise GenerationError(f"Groq returned an error (HTTP {response.status_code}).")
+        raise _unreachable(exc) from exc
+    _raise_for_status(response)
     try:
         return str(response.json()["choices"][0]["message"]["content"])
     except (ValueError, LookupError, TypeError) as exc:
         raise GenerationError("Groq returned an unexpected response.") from exc
+
+
+async def _chat_stream(
+    *,
+    api_key: str | None,
+    model: str,
+    system: str,
+    user: str,
+    timeout_seconds: float,
+    transport: httpx.AsyncBaseTransport | None,
+) -> AsyncIterator[str]:
+    """Ask a Groq-hosted model for plain text; yields its content as Groq streams it (as
+    Server-Sent Events). A reasoning model's reasoning is not content and is left out."""
+    headers = _headers(api_key)
+    request = {
+        "model": model,
+        "temperature": 0.2,
+        "stream": True,
+        "messages": _messages(system, user),
+    }
+    try:
+        async with (
+            httpx.AsyncClient(timeout=timeout_seconds, transport=transport) as client,
+            client.stream("POST", API_URL, headers=headers, json=request) as response,
+        ):
+            if response.status_code >= 400:
+                await response.aread()
+                _raise_for_status(response)
+            async for line in response.aiter_lines():
+                if not line.startswith("data:"):
+                    continue
+                data = line.removeprefix("data:").strip()
+                if data == "[DONE]":
+                    return
+                if content := _delta_content(data):
+                    yield content
+    except httpx.HTTPError as exc:
+        raise _unreachable(exc) from exc
+
+
+def _delta_content(data: str) -> str:
+    """The content in one streamed chunk of Groq's reply; "" when it carries none."""
+    try:
+        chunk = json.loads(data)
+        if "error" in chunk:
+            raise GenerationError("Groq stopped with an error while answering.")
+        content = chunk["choices"][0]["delta"].get("content")
+    except (ValueError, LookupError, TypeError, AttributeError) as exc:
+        raise GenerationError("Groq returned an unexpected response.") from exc
+    return content if isinstance(content, str) else ""
+
+
+def _headers(api_key: str | None) -> dict[str, str]:
+    if not api_key:
+        raise GenerationError("Groq needs an API key: set ECHOLENS_GROQ_API_KEY.")
+    return {"Authorization": f"Bearer {api_key}"}
+
+
+def _messages(system: str, user: str) -> list[dict[str, str]]:
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def _unreachable(exc: httpx.HTTPError) -> GenerationError:
+    return GenerationError(f"Could not reach Groq: {type(exc).__name__}.")
+
+
+def _raise_for_status(response: httpx.Response) -> None:
+    if response.status_code == 429:
+        raise GenerationError("Groq's rate limit was reached. Try again later.")
+    if response.status_code >= 400:
+        raise GenerationError(f"Groq returned an error (HTTP {response.status_code}).")
 
 
 class GroqAnswerGenerator:
@@ -130,16 +167,16 @@ class GroqAnswerGenerator:
         self._timeout = timeout_seconds
         self._transport = transport
 
-    async def answer(self, question: str, passages: list[CitableChunk]) -> GeneratedAnswer:
-        content = await _chat_json(
+    async def stream(self, question: str, passages: list[CitableChunk]) -> AsyncIterator[str]:
+        async for content in _chat_stream(
             api_key=self._api_key,
             model=self._model,
             system=SYSTEM_PROMPT,
             user=_user_prompt(question, passages),
             timeout_seconds=self._timeout,
             transport=self._transport,
-        )
-        return parse_answer(content, passages)
+        ):
+            yield content
 
 
 SPEAKERS_PROMPT = """\

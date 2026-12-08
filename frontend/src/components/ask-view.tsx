@@ -16,11 +16,12 @@ import {
 
 const TIMESTAMP_CLASS = "font-mono text-sky-700 hover:underline dark:text-sky-400";
 
-/** Render the answer's [n] markers as links to their Citations. */
-function AnswerText({ text }: { text: string }) {
+/** Render the answer's [n] markers as links to their Citations. While `streaming`, more text
+ * is on its way. */
+function AnswerText({ text, streaming = false }: { text: string; streaming?: boolean }) {
   const parts = text.split(/(\[\d+\])/);
   return (
-    <p className="leading-7 text-zinc-800 dark:text-zinc-200">
+    <p data-testid="answer" className="leading-7 text-zinc-800 dark:text-zinc-200" aria-busy={streaming}>
       {parts.map((part, i) => {
         const marker = /^\[(\d+)\]$/.exec(part);
         if (!marker) return <Fragment key={i}>{part}</Fragment>;
@@ -34,6 +35,12 @@ function AnswerText({ text }: { text: string }) {
           </a>
         );
       })}
+      {streaming && (
+        <span
+          aria-hidden
+          className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-zinc-400 align-middle"
+        />
+      )}
     </p>
   );
 }
@@ -42,6 +49,8 @@ export function AskView() {
   const [question, setQuestion] = useState("");
   const [asking, setAsking] = useState(false);
   const [answer, setAnswer] = useState<Answer | null>(null);
+  /** The answer's text so far, while it streams in. */
+  const [streamed, setStreamed] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [player, setPlayer] = useState<PlayerPosition | null>(null);
   const [collections, setCollections] = useState<Collection[]>([]);
@@ -67,12 +76,14 @@ export function AskView() {
     setAsking(true);
     setError(null);
     setPlayer(null);
+    setAnswer(null);
+    setStreamed("");
     try {
-      setAnswer(await api.ask(question, collection.chosen));
+      setAnswer(await api.ask(question, collection.chosen, setStreamed));
     } catch (err) {
-      setAnswer(null);
       setError(err instanceof Error ? err.message : "Could not get an answer");
     } finally {
+      setStreamed(null);
       setAsking(false);
     }
   }
@@ -115,6 +126,12 @@ export function AskView() {
       )}
 
       {error && <p className="text-red-600">{error}</p>}
+
+      {!answer && streamed && (
+        <section aria-live="polite">
+          <AnswerText text={streamed} streaming />
+        </section>
+      )}
 
       {answer && (
         <section aria-live="polite" className="space-y-6">

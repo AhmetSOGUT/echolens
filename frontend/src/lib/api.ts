@@ -172,10 +172,54 @@ export const api = {
   deleteCollection: (id: string) => requestNoContent(`/collections/${id}`, { method: "DELETE" }),
   removeFromCollection: (collectionId: string, sourceId: string) =>
     requestNoContent(`/collections/${collectionId}/sources/${sourceId}`, { method: "DELETE" }),
-  /** Within the Collection `collectionId`, or the whole archive when none is given. */
-  ask: (question: string, collectionId?: string) =>
-    request<Answer>("/ask", postJson({ question, collection_id: collectionId ?? null })),
+  /** Within the Collection `collectionId`, or the whole archive when none is given. Calls
+   * `onText` with the answer's text so far as it streams in; resolves to the final Answer,
+   * whose text replaces it. */
+  ask: async (
+    question: string,
+    collectionId: string | undefined,
+    onText: (text: string) => void,
+  ): Promise<Answer> => {
+    const init = postJson({ question, collection_id: collectionId ?? null });
+    const response = await fetchOk("/ask", {
+      ...init,
+      headers: { ...init.headers, Accept: "text/event-stream" },
+    });
+    let text = "";
+    for await (const { event, data } of serverSentEvents(response)) {
+      if (event === "delta") onText((text += (data as { text: string }).text));
+      else if (event === "answer") return data as Answer;
+      else if (event === "error") throw new ApiError(response.status, (data as { detail: string }).detail);
+    }
+    throw new ApiError(response.status, "The answer stopped before it was complete.");
+  },
 };
+
+/** The Server-Sent Events of a streamed response, each `data` parsed as JSON. */
+async function* serverSentEvents(
+  response: Response,
+): AsyncGenerator<{ event: string; data: unknown }> {
+  if (!response.body) return;
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    buffer += value.replace(/\r\n?/g, "\n");
+    let end: number;
+    while ((end = buffer.indexOf("\n\n")) !== -1) {
+      const block = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      let event = "message";
+      const data: string[] = [];
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) event = line.slice(6).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+      }
+      if (data.length) yield { event, data: JSON.parse(data.join("\n")) };
+    }
+  }
+}
 
 /** Job statuses of a Source that is still being ingested. */
 export const IN_PROGRESS: ReadonlySet<JobStatus> = new Set([

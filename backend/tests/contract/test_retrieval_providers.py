@@ -9,7 +9,7 @@ import pytest
 
 from echolens.config import Settings
 from echolens.embedders.fastembed import FastEmbedEmbedder
-from echolens.generation import CitableChunk
+from echolens.generation import AnswerReader, CitableChunk, GeneratedAnswer
 from echolens.generators.groq import GroqAnswerGenerator
 
 pytestmark = pytest.mark.contract
@@ -43,8 +43,14 @@ async def test_groq_answers_from_the_passages_with_citations_or_reports_not_foun
         for i, text in enumerate(PASSAGES, 1)
     ]
 
-    grounded = await generator.answer("What does retrieval augmented generation do?", chunks)
-    unanswerable = await generator.answer("Who won the 2018 World Cup?", chunks)
+    async def answer(question: str) -> GeneratedAnswer:
+        reader = AnswerReader(chunks)
+        async for piece in generator.stream(question, chunks):
+            reader.feed(piece)
+        return reader.finish()
+
+    grounded = await answer("What does retrieval augmented generation do?")
+    unanswerable = await answer("Who won the 2018 World Cup?")
 
     assert grounded.found and grounded.cited == [1]
     assert "[1]" in grounded.text

@@ -21,10 +21,15 @@ test("clicking a Citation's Timestamp starts the embedded YouTube player at that
   await expect(source.getByTestId("source-status")).toHaveText("ready", { timeout: 30_000 });
   await expect(source).toContainText("The Search Show");
 
-  // Ask, and see the answer with its Citation.
+  // Ask, and see the answer stream in, then its Citation.
   await page.getByRole("link", { name: "Ask the archive" }).click();
   await page.getByLabel("Question").fill("Where does Qdrant keep embeddings?");
+  const streamed = page.waitForResponse((r) => new URL(r.url()).pathname === "/ask");
   await page.getByRole("button", { name: "Ask", exact: true }).click();
+  expect((await streamed).headers()["content-type"]).toContain("text/event-stream");
+  const answer = page.getByTestId("answer");
+  await expect(answer).toContainText("Qdrant keeps those embeddings in collections.");
+  await expect(answer).toContainText("[1]");
   const citation = page.locator("#citation-1");
   await expect(citation).toContainText("Qdrant keeps those embeddings in collections.");
   await expect(citation).toContainText("Search engines, explained");

@@ -1,0 +1,126 @@
+"""Asking with `Accept: text/event-stream`: the answer streams as Server-Sent Events."""
+
+import json
+from typing import Any
+
+import httpx
+
+from echolens.config import Settings
+from echolens.generation import GenerationError
+from tests.conftest import ClientFactory, WorkerRunner
+from tests.fakes import SEARCH_TALK, FakeGenerator, FakeTranscriber
+
+QUESTION = {"question": "Where does Qdrant keep embeddings?"}
+STREAM = {"Accept": "text/event-stream"}
+
+
+async def _ingest_talk(client: httpx.AsyncClient, run_worker: WorkerRunner) -> None:
+    await client.post("/sources", files={"file": ("search-talk.mp3", b"ID3", "audio/mpeg")})
+    await run_worker(FakeTranscriber(transcript=SEARCH_TALK))
+
+
+async def _events(client: httpx.AsyncClient, body: dict[str, Any]) -> list[tuple[str, Any]]:
+    """POST /ask as a stream; the (event, data) pairs in the order they arrived."""
+    async with client.stream("POST", "/ask", json=body, headers=STREAM) as response:
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        raw = (await response.aread()).decode()
+    events = []
+    for block in raw.strip().split("\n\n"):
+        fields = dict(line.split(": ", 1) for line in block.splitlines())
+        events.append((fields["event"], json.loads(fields["data"])))
+    return events
+
+
+async def test_the_answer_streams_piece_by_piece_then_its_citations_arrive(
+    client: httpx.AsyncClient, run_worker: WorkerRunner
+) -> None:
+    await _ingest_talk(client, run_worker)
+
+    events = await _events(client, QUESTION)
+
+    *deltas, (last, answer) = events
+    assert len(deltas) > 1
+    assert {name for name, _ in deltas} == {"delta"}
+    assert last == "answer"
+    assert answer["found"] is True
+    assert "".join(d["text"] for _, d in deltas) == answer["answer"]
+    [citation] = answer["citations"]
+    assert f"[{citation['number']}]" in answer["answer"]
+    assert "Qdrant keeps those embeddings in collections." in citation["quote"]
+    assert (citation["start_seconds"], citation["end_seconds"]) == (120.0, 165.0)
+
+
+async def test_an_answer_the_evidence_does_not_support_streams_only_the_not_found_answer(
+    settings: Settings, make_client: ClientFactory, run_worker: WorkerRunner
+) -> None:
+    async with make_client(settings, generator=FakeGenerator(found=False)) as client:
+        await _ingest_talk(client, run_worker)
+
+        events = await _events(client, QUESTION)
+
+    assert events == [
+        (
+            "answer",
+            {
+                "found": False,
+                "answer": "I couldn't find an answer to that in the archive.",
+                "citations": [],
+            },
+        )
+    ]
+
+
+async def test_a_failure_while_the_answer_streams_ends_the_stream_with_an_error_event(
+    settings: Settings, make_client: ClientFactory, run_worker: WorkerRunner
+) -> None:
+    failing = FakeGenerator(error=GenerationError("Could not reach Groq."), error_after=3)
+    async with make_client(settings, generator=failing) as client:
+        await _ingest_talk(client, run_worker)
+
+        events = await _events(client, QUESTION)
+
+    *deltas, last = events
+    assert deltas and {name for name, _ in deltas} == {"delta"}
+    assert last == ("error", {"detail": "Could not reach Groq."})
+
+
+async def test_a_failure_before_the_answer_starts_is_an_error_event(
+    settings: Settings, make_client: ClientFactory, run_worker: WorkerRunner
+) -> None:
+    failing = FakeGenerator(error=GenerationError("Groq's rate limit was reached."))
+    async with make_client(settings, generator=failing) as client:
+        await _ingest_talk(client, run_worker)
+
+        events = await _events(client, QUESTION)
+
+    assert events == [("error", {"detail": "Groq's rate limit was reached."})]
+
+
+async def test_markers_are_streamed_whole_and_only_when_they_point_at_a_passage(
+    settings: Settings, make_client: ClientFactory, run_worker: WorkerRunner
+) -> None:
+    reply = ["Qdrant keeps them ", "in collections [", "1", "][", "9", "]."]
+    async with make_client(settings, generator=FakeGenerator(reply=reply)) as client:
+        await _ingest_talk(client, run_worker)
+
+        events = await _events(client, QUESTION)
+
+    *deltas, (_, answer) = events
+    shown = [d["text"] for _, d in deltas]
+    assert all(text.count("[") == text.count("]") for text in shown)
+    assert "".join(shown) == answer["answer"] == "Qdrant keeps them in collections [1]."
+    assert [c["number"] for c in answer["citations"]] == [1]
+
+
+async def test_a_no_answer_reply_split_into_pieces_is_never_shown(
+    settings: Settings, make_client: ClientFactory, run_worker: WorkerRunner
+) -> None:
+    generator = FakeGenerator(reply=[" NO", "_ANS", "WER\n"])
+    async with make_client(settings, generator=generator) as client:
+        await _ingest_talk(client, run_worker)
+
+        events = await _events(client, QUESTION)
+
+    [(name, answer)] = events
+    assert name == "answer" and answer["found"] is False

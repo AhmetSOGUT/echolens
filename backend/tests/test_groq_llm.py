@@ -1,13 +1,27 @@
 """The Groq LLM providers against a fake Groq API (no network)."""
 
 import json
+from typing import Any
 
 import httpx
 import pytest
 
-from echolens.generation import CitableChunk
+from echolens.generation import CitableChunk, GenerationError
 from echolens.generators.groq import GroqAnswerGenerator, GroqSpeakerExtractor
 from echolens.speakers import SpeakerExtractionError, Speakers
+
+PASSAGES = [
+    CitableChunk(
+        1,
+        "Episode 1",
+        0.0,
+        30.0,
+        "Machines will compose music.",
+        hosts=("Cindy Cohn",),
+        guests=("Ada Lovelace",),
+    ),
+    CitableChunk(2, "my-upload.mp3", 0.0, 30.0, "Nobody is named here."),
+]
 
 
 class FakeGroq:
@@ -19,10 +33,31 @@ class FakeGroq:
         self.prompts: list[str] = []  # each request's user message
 
     def handle(self, request: httpx.Request) -> httpx.Response:
-        self.prompts.append(json.loads(request.content)["messages"][1]["content"])
+        body = json.loads(request.content)
+        self.prompts.append(body["messages"][1]["content"])
+        if body.get("stream"):
+            return self._stream(self.content)
         content = self.content if isinstance(self.content, str) else json.dumps(self.content)
-        body = {"choices": [{"message": {"content": content}}]}
-        return httpx.Response(self.status_code, json=body)
+        return httpx.Response(
+            self.status_code, json={"choices": [{"message": {"content": content}}]}
+        )
+
+    def _stream(self, pieces: object) -> httpx.Response:
+        """Groq's streamed reply: one Server-Sent Event per piece of content, as Groq sends
+        them (a reasoning model's reasoning arrives in its own field, not as content)."""
+        assert isinstance(pieces, list)
+        chunks: list[dict[str, Any]] = [
+            {"choices": [{"delta": {"role": "assistant", "content": ""}}]}
+        ]
+        chunks.append({"choices": [{"delta": {"reasoning": "Let me look at passage 1."}}]})
+        chunks += [{"choices": [{"delta": {"content": p}}]} for p in pieces]
+        chunks.append({"choices": [{"delta": {}, "finish_reason": "stop"}]})
+        events = [f"data: {json.dumps(c)}\n\n" for c in chunks] + ["data: [DONE]\n\n"]
+        return httpx.Response(
+            self.status_code,
+            headers={"content-type": "text/event-stream"},
+            content="".join(events).encode(),
+        )
 
 
 def _extractor(groq: FakeGroq) -> GroqSpeakerExtractor:
@@ -60,26 +95,41 @@ async def test_the_extractor_without_an_api_key_is_an_extraction_error() -> None
         await GroqSpeakerExtractor(api_key=None, model="m").extract("A talk", "")
 
 
-async def test_the_answer_prompt_lists_who_appears_in_each_passages_recording() -> None:
-    groq = FakeGroq({"found": True, "answer": "Ada Lovelace, probably [1]", "citations": [1]})
-    generator = GroqAnswerGenerator(
+def _generator(groq: FakeGroq) -> GroqAnswerGenerator:
+    return GroqAnswerGenerator(
         api_key="test-key", model="openai/gpt-oss-120b", transport=httpx.MockTransport(groq.handle)
     )
-    passages = [
-        CitableChunk(
-            1,
-            "Episode 1",
-            0.0,
-            30.0,
-            "Machines will compose music.",
-            hosts=("Cindy Cohn",),
-            guests=("Ada Lovelace",),
-        ),
-        CitableChunk(2, "my-upload.mp3", 0.0, 30.0, "Nobody is named here."),
-    ]
 
-    answer = await generator.answer("Who said machines will compose music?", passages)
 
-    assert answer.found and answer.cited == [1]
+async def test_the_answer_streams_its_content_as_groq_sends_it() -> None:
+    groq = FakeGroq(["Machines will ", "compose music [", "1]."])
+
+    pieces = [p async for p in _generator(groq).stream("What will machines do?", PASSAGES)]
+
+    assert pieces == ["Machines will ", "compose music [", "1]."]
+
+
+@pytest.mark.parametrize("status_code", [429, 500])
+async def test_an_error_reply_to_the_answer_request_is_a_generation_error(
+    status_code: int,
+) -> None:
+    groq = FakeGroq([], status_code=status_code)
+
+    with pytest.raises(GenerationError):
+        [p async for p in _generator(groq).stream("What will machines do?", PASSAGES)]
+
+
+async def test_answering_without_an_api_key_is_a_generation_error() -> None:
+    generator = GroqAnswerGenerator(api_key=None, model="m")
+
+    with pytest.raises(GenerationError, match="ECHOLENS_GROQ_API_KEY"):
+        [p async for p in generator.stream("What will machines do?", PASSAGES)]
+
+
+async def test_the_answer_prompt_lists_who_appears_in_each_passages_recording() -> None:
+    groq = FakeGroq(["Ada Lovelace, probably [1]"])
+
+    [p async for p in _generator(groq).stream("Who said machines will compose music?", PASSAGES)]
+
     [prompt] = groq.prompts
     assert "Cindy Cohn" in prompt and "Ada Lovelace" in prompt
