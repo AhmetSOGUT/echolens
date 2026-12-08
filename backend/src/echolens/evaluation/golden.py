@@ -143,6 +143,24 @@ def save_golden_set(golden: GoldenSet, path: Path) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def save_corpus(corpus: Corpus, path: Path) -> None:
+    """Write a corpus file, as `load_corpus` reads it."""
+    data = {
+        "sources": [
+            {
+                "key": s.key,
+                "title": s.title,
+                "language": s.language,
+                "hosts": s.hosts,
+                "guests": s.guests,
+                "segments": [asdict(segment) for segment in s.segments],
+            }
+            for s in corpus.sources
+        ]
+    }
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def _read_json(path: Path) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))

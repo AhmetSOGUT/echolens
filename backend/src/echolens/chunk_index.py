@@ -74,20 +74,49 @@ class ChunkIndex:
             wait=True,
         )
 
+    async def source_chunks(self, source_id: uuid.UUID) -> list[tuple[Chunk, list[float]]]:
+        """The Source's indexed chunks with their dense vectors, in transcript order; empty
+        when it has none."""
+        if not await self._client.collection_exists(self._collection):
+            return []
+        found: list[tuple[int, Chunk, list[float]]] = []
+        offset: models.ExtendedPointId | None = None
+        while True:
+            points, offset = await self._client.scroll(
+                self._collection,
+                scroll_filter=_of_source(source_id),
+                limit=256,
+                offset=offset,
+                with_payload=True,
+                with_vectors=[DENSE_VECTOR],
+            )
+            for point in points:
+                payload = point.payload or {}
+                vectors = point.vector
+                assert isinstance(vectors, dict)
+                dense = vectors[DENSE_VECTOR]
+                assert isinstance(dense, list)
+                found.append(
+                    (
+                        int(payload["position"]),
+                        Chunk(
+                            start_seconds=float(payload["start_seconds"]),
+                            end_seconds=float(payload["end_seconds"]),
+                            text=str(payload["text"]),
+                        ),
+                        [float(v) for v in dense],  # type: ignore[arg-type]
+                    )
+                )
+            if offset is None:
+                break
+        return [(chunk, vector) for _, chunk, vector in sorted(found, key=lambda f: f[0])]
+
     async def delete_source(self, source_id: uuid.UUID) -> None:
         if not await self._client.collection_exists(self._collection):
             return
         await self._client.delete(
             self._collection,
-            points_selector=models.FilterSelector(
-                filter=models.Filter(
-                    must=[
-                        models.FieldCondition(
-                            key="source_id", match=models.MatchValue(value=str(source_id))
-                        )
-                    ]
-                )
-            ),
+            points_selector=models.FilterSelector(filter=_of_source(source_id)),
             wait=True,
         )
 
@@ -213,6 +242,12 @@ class ChunkIndex:
         await self._client.create_payload_index(
             self._collection, field_name="source_id", field_schema=models.PayloadSchemaType.KEYWORD
         )
+
+
+def _of_source(source_id: uuid.UUID) -> models.Filter:
+    return models.Filter(
+        must=[models.FieldCondition(key="source_id", match=models.MatchValue(value=str(source_id)))]
+    )
 
 
 def _sparse(weights: dict[int, float]) -> models.SparseVector:
