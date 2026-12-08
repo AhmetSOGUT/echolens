@@ -4,7 +4,56 @@
 
 EchoLens is an open-source, self-hosted RAG engine for video and podcast archives. It transcribes recordings with timing, indexes them for hybrid search, and answers questions with Citations that start the player at the exact moment something was said. It works across languages: ask in Turkish, get answers from English podcasts. It adapts to the hardware it runs on and can run entirely at zero cost.
 
-> 🚧 Under active development. See the [v1 spec](https://github.com/AhmetSOGUT/echolens/issues/1) and its [tickets](https://github.com/AhmetSOGUT/echolens/issues).
+![Asking the demo archive in Turkish about an English talk: the answer cites the passage, and its Timestamp starts the video at 8:10](docs/images/demo.gif)
+
+- **Answers you can check.** Every claim cites a passage of a transcript, and its Timestamp plays the recording from that second.
+- **Across languages.** Questions and recordings don't have to share a language; bge-m3 embeds both into one space.
+- **Finds exact terms too.** Hybrid search fuses meaning with keywords (names, acronyms, version numbers), then reranks.
+- **Free to run.** Local models where the hardware allows, free API tiers where it doesn't, each behind a provider chain that falls back when one is rate limited.
+
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph Ingest
+        A[YouTube URL<br/>or file] --> B[yt-dlp<br/>audio only]
+        B --> C[Transcription chain<br/>Whisper / Groq]
+        C --> D[Chunks with<br/>Timestamps]
+        D --> E[Dense + sparse<br/>embeddings]
+    end
+    subgraph Ask
+        Q[Question] --> R[Follow-up<br/>rewriting]
+        R --> S[Hybrid search<br/>RRF]
+        S --> T[Reranker]
+        T --> G[Generation chain<br/>Groq / Gemini / OpenRouter]
+        G --> V[Streamed answer<br/>with Citations]
+    end
+    E --> QD[(Qdrant)]
+    D --> PG[(PostgreSQL)]
+    QD --> S
+    PG --> V
+    V --> P[YouTube player<br/>at the Timestamp]
+```
+
+A Next.js UI talks to a FastAPI backend. Ingestion runs as jobs on an arq worker (Redis); transcripts, Sources and Collections live in PostgreSQL and the vectors in Qdrant. Audio is deleted once transcribed, and playback uses YouTube's embedded player.
+
+## Evaluation
+
+Measured on the demo archive: five Creative Commons talks (four English, one Turkish) and 20 reviewed Turkish questions over them, with bge-m3 embeddings. Details and attribution in [`eval/demo/`](eval/demo/README.md); how to measure your own archive in [`eval/`](eval/README.md).
+
+| Search | Recall@1 | Recall@5 | MRR |
+|---|---|---|---|
+| Dense (meaning only) | 0.85 | 0.95 | 0.900 |
+| Hybrid | 0.85 | 0.95 | 0.899 |
+| Hybrid + reranker (the default) | **0.95** | 0.95 | **0.957** |
+
+| Answered | Faithfulness | Relevance | Cites the expected passage | Latency (p95) |
+|---|---|---|---|---|
+| 18 of 20 | 0.917 | 1.000 | 1.000 | 14.5 s |
+
+Answers were judged by the generation chain on Gemini's free tier; the two unanswered follow-ups failed because it was overloaded or rate limited, and the latency includes waiting for it. CI gates retrieval quality on a smaller seed set on every push ([ADR 0005](docs/adr/0005-retrieval-gate-with-gemini-embeddings.md)).
+
+There is no public live demo yet: free Hugging Face Docker Spaces now need a paid plan ([ADR 0009](docs/adr/0009-demo-on-free-hosting.md)). Running it locally takes one command.
 
 ## Quick start
 
@@ -36,7 +85,9 @@ Setup detects your NVIDIA GPU and its VRAM, your RAM and CPU, and recommends a *
 
 Setup writes the profile's provider chains to `.env`, where you can edit them later, asks only for the free API keys the profile uses (with where to get each), and warns when a profile can send your content to free tiers that may use it for training (Gemini, OpenRouter). The GPU profiles also point Docker Compose at `docker-compose.gpu.yml`, which gives the worker the GPU. Without Docker, plain `uv run echolens setup` downloads the models right away (with the `local` extra installed).
 
-Then open <http://localhost:3000>, paste a YouTube video or playlist URL or upload an audio or video file, and watch it move through `queued → transcribing → indexing → ready` (a YouTube video is `downloading` first). Open it to read the timestamped transcript, or ask the archive a question: clicking a Citation's Timestamp starts the embedded YouTube player at that second.
+## Using it
+
+Open <http://localhost:3000>, paste a YouTube video or playlist URL or upload an audio or video file, and watch it move through `queued → transcribing → indexing → ready` (a YouTube video is `downloading` first). Open it to read the timestamped transcript, or ask the archive a question: clicking a Citation's Timestamp starts the embedded YouTube player at that second.
 
 A playlist adds each of its videos as its own Source. A video already in the archive is never added twice: adding it again returns the existing Source. If an ingestion fails (a rate limit, a network error), its media is kept and the Source can be retried from the library, or with `POST /sources/{id}/retry`.
 
@@ -48,7 +99,7 @@ EchoLens has no speaker diarization, so a transcript doesn't say who is talking.
 
 Collections group Sources by topic ("AI Podcasts", "Course Recordings"). Pick one when you add a video, playlist or file, then ask within that Collection or across the whole archive. A Source can be in several Collections; adding a video that is already in the archive into a Collection puts the existing Source in it rather than ingesting it again. Deleting a Collection keeps its Sources. Deleting a Source removes its transcript, its search index entries and any stored audio, so it never shows up in answers again.
 
-Each video's license is checked when it is ingested (YouTube sets licenses per video, not per channel). By default (`ECHOLENS_LICENSE_POLICY=warn`) every video is ingested, and one that isn't Creative Commons shows a warning in the library. With `ECHOLENS_LICENSE_POLICY=cc-only`, as on the public demo, such videos are refused before anything is downloaded.
+Each video's license is checked when it is ingested (YouTube sets licenses per video, not per channel). By default (`ECHOLENS_LICENSE_POLICY=warn`) every video is ingested, and one that isn't Creative Commons shows a warning in the library. With `ECHOLENS_LICENSE_POLICY=cc-only`, as a public demo should run, such videos are refused before anything is downloaded. See [ADR 0010](docs/adr/0010-licensing-policy.md).
 
 > **Downloading content is your responsibility.** You run EchoLens and decide what it downloads. Respect YouTube's Terms of Service and each video's license and copyright.
 
@@ -60,7 +111,7 @@ Search is **hybrid**: it finds exact terms (names, acronyms, version numbers) as
 
 A public demo runs with **demo mode**: `ECHOLENS_READ_ONLY=true` refuses every request that would change the archive (adding, retrying, deleting, Collections) while browsing and asking still work, `ECHOLENS_ASK_RATE_LIMIT` caps each visitor's questions per minute (behind a hosting platform's proxy, set `ECHOLENS_TRUSTED_PROXIES=1` so visitors are told apart), and `ECHOLENS_EXAMPLE_QUESTIONS` lists questions the Ask screen suggests. The UI hides what read-only mode refuses, shows each Source's license and original link, and shows a "waking up" screen while a sleeping free backend starts. See [ADR 0007](docs/adr/0007-public-demo-mode.md).
 
-The demo is **deployed** by `scripts/deploy-demo.sh`, a wizard that walks the maintainer through the Hugging Face and Vercel accounts, the API keys, and the deployment itself: `echolens space deploy` puts the backend and the demo archive's bundle on a free Hugging Face Space, where PostgreSQL, Qdrant and Redis run in the same container, and the frontend runs on Vercel. Run it in Git Bash on Windows, or any shell elsewhere: `bash scripts/deploy-demo.sh`. See [ADR 0009](docs/adr/0009-demo-on-free-hosting.md).
+A demo can be **deployed** by `scripts/deploy-demo.sh`, a wizard that walks the maintainer through the Hugging Face and Vercel accounts, the API keys, and the deployment itself: `echolens space deploy` puts the backend and the demo archive's bundle on a free Hugging Face Space, where PostgreSQL, Qdrant and Redis run in the same container, and the frontend runs on Vercel. Run it in Git Bash on Windows, or any shell elsewhere: `bash scripts/deploy-demo.sh`. Docker Spaces now need Hugging Face's paid plan, so it isn't free anymore; see [ADR 0009](docs/adr/0009-demo-on-free-hosting.md).
 
 | Service | URL |
 |---|---|
@@ -95,9 +146,35 @@ npm run test:e2e
 
 Configuration lives in `ECHOLENS_*` environment variables; see [`.env.example`](.env.example).
 
+## Roadmap
+
+v1 is a single-user archive of YouTube videos and uploaded files. Planned for v2:
+
+- **Podcasts:** Spotify and podcast RSS feeds as sources.
+- **Channel watching:** new videos on a followed channel or playlist are ingested on their own.
+- **Speaker diarization:** transcripts that say who is talking, rather than names guessed from the description.
+- **Slide OCR:** text on the slides of a talk, searchable alongside what was said.
+- **Accounts and permissions:** several users, each with their own archive and shared Collections.
+- **A public live demo**, once there is free hosting that fits it.
+
+## Demo corpus
+
+The demo archive is five recordings licensed CC BY on YouTube, by the CMU Database Group, Snorkel AI, CNCF and İstanbul Beykent Üniversitesi; the titles, links and attribution are in [`eval/demo/README.md`](eval/demo/README.md). The repository holds only their machine transcriptions, never the media.
+
 ## Architecture decisions
 
-Architecture decisions are recorded in [`docs/adr/`](docs/adr/).
+Recorded in [`docs/adr/`](docs/adr/):
+
+1. [Core stack: FastAPI + Next.js on Qdrant, PostgreSQL and Redis](docs/adr/0001-stack.md)
+2. [Collections live in PostgreSQL; Qdrant is filtered by their Source ids](docs/adr/0002-collection-scope-by-source-ids.md)
+3. [Provider chains fall back on unavailability only; embeddings have no chain](docs/adr/0003-provider-chains.md)
+4. [Hardware Profiles are written into `.env`](docs/adr/0004-hardware-profiles.md)
+5. [CI gates retrieval quality with Gemini embeddings](docs/adr/0005-retrieval-gate-with-gemini-embeddings.md)
+6. [Hybrid search with sparse vectors, fusion and an int8 reranker](docs/adr/0006-hybrid-search-and-reranking.md)
+7. [Public demo mode](docs/adr/0007-public-demo-mode.md)
+8. [The demo starts from an archive bundle with its vectors](docs/adr/0008-archive-bundles.md)
+9. [The demo on a Hugging Face Space, deployed by a wizard](docs/adr/0009-demo-on-free-hosting.md)
+10. [Licenses are checked per video, against a deployment-wide policy](docs/adr/0010-licensing-policy.md)
 
 ## License
 
