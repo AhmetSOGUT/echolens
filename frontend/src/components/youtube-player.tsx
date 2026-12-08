@@ -1,3 +1,7 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+
 import { PlayIcon } from "@/components/ui";
 import { formatTimestamp, youtubeEmbedUrl } from "@/lib/api";
 
@@ -13,8 +17,15 @@ export type PlayerPosition = {
 /** The embedded YouTube player. EchoLens never hosts video: it only points YouTube's player
  * at the right second. */
 export function YouTubePlayer({ position }: { position: PlayerPosition }) {
+  const figure = useRef<HTMLElement>(null);
+  // A Timestamp far down the Citations starts the player above them, maybe off screen.
+  useEffect(() => {
+    figure.current?.scrollIntoView({ block: "nearest" });
+  }, [position.seek]);
+
   return (
-    <figure className="overflow-hidden rounded-xl border border-border bg-black shadow-md">
+    // Black behind the video, as any video player: the one color outside the tokens.
+    <figure ref={figure} className="overflow-hidden rounded-xl border border-border bg-black shadow-sm">
       <iframe
         // A new key reloads the player, so it starts at the new second.
         key={position.seek}

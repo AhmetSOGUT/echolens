@@ -2,7 +2,7 @@ import Link from "next/link";
 
 import { BackendStatus } from "@/components/backend-status";
 import { Library } from "@/components/library";
-import { ArrowRightIcon, button } from "@/components/ui";
+import { ArrowRightIcon, buttonClass } from "@/components/ui";
 
 export default function Home() {
   return (
@@ -14,7 +14,7 @@ export default function Home() {
             Ask your video and podcast archive anything. Get answers that jump to the exact second.
           </p>
         </div>
-        <Link href="/ask" className={`${button("primary")} self-start sm:self-auto`}>
+        <Link href="/ask" className={`${buttonClass("primary")} self-start sm:self-auto`}>
           Ask the archive
           <ArrowRightIcon />
         </Link>

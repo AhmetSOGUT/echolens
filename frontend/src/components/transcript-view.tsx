@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
-import { ArrowLeftIcon, ErrorMessage, Skeleton } from "@/components/ui";
+import { ArrowLeftIcon, EmptyState, ErrorMessage, FileTextIcon, Skeleton } from "@/components/ui";
 import { api, formatTimestamp, segmentAnchor, type Source, type Transcript } from "@/lib/api";
 
 type State =
@@ -57,20 +57,26 @@ export function TranscriptView({ sourceId }: { sourceId: string }) {
               {state.transcript.language && ` · language: ${state.transcript.language}`}
             </p>
           </header>
-          <ol className="rounded-2xl border border-border bg-surface p-2 shadow-sm sm:p-3">
-            {state.transcript.segments.map((segment, i) => (
-              <li
-                key={i}
-                id={segmentAnchor(segment.start_seconds)}
-                className="flex flex-col gap-1 rounded-lg px-3 py-2 target:bg-highlight sm:flex-row sm:gap-4"
-              >
-                <span className="shrink-0 pt-0.5 font-mono text-xs text-accent sm:w-28 sm:text-right sm:text-sm">
-                  {formatTimestamp(segment.start_seconds)}–{formatTimestamp(segment.end_seconds)}
-                </span>
-                <p className="leading-7 text-fg">{segment.text}</p>
-              </li>
-            ))}
-          </ol>
+          {state.transcript.segments.length === 0 ? (
+            <EmptyState icon={<FileTextIcon className="size-5" />} title="Nothing was said">
+              The transcript has no speech in it.
+            </EmptyState>
+          ) : (
+            <ol className="rounded-2xl border border-border bg-surface p-2 shadow-sm sm:p-3">
+              {state.transcript.segments.map((segment, i) => (
+                <li
+                  key={i}
+                  id={segmentAnchor(segment.start_seconds)}
+                  className="flex flex-col gap-1 rounded-lg px-3 py-2 target:bg-highlight sm:flex-row sm:gap-4"
+                >
+                  <span className="shrink-0 pt-0.5 font-mono text-xs text-accent sm:w-28 sm:text-right sm:text-sm">
+                    {formatTimestamp(segment.start_seconds)}–{formatTimestamp(segment.end_seconds)}
+                  </span>
+                  <p className="leading-7 text-fg">{segment.text}</p>
+                </li>
+              ))}
+            </ol>
+          )}
         </>
       )}
     </div>

@@ -23,7 +23,7 @@ const BUTTON_SIZES: Record<ButtonSize, string> = {
 };
 
 /** The classes of a button (or a link that looks like one). */
-export function button(variant: ButtonVariant = "secondary", size: ButtonSize = "md") {
+export function buttonClass(variant: ButtonVariant = "secondary", size: ButtonSize = "md") {
   return `${BUTTON_BASE} ${BUTTON_VARIANTS[variant]} ${BUTTON_SIZES[size]}`;
 }
 

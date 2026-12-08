@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CollectionSelect, CollectionsPanel, useCollectionChoice } from "@/components/collections";
 import {
   AlertIcon,
-  button,
+  buttonClass,
   CheckIcon,
   EmptyState,
   ErrorMessage,
@@ -261,7 +261,7 @@ function RetryButton({ source, onRetried }: { source: Source; onRetried: () => v
         onClick={retry}
         disabled={retrying}
         aria-label={`Retry ${source.title}`}
-        className={button("primary", "sm")}
+        className={buttonClass("primary", "sm")}
       >
         {retrying ? "Retrying…" : "Retry"}
       </button>
@@ -296,7 +296,7 @@ function DeleteSourceButton({ source, onDeleted }: { source: Source; onDeleted: 
         onClick={remove}
         disabled={deleting}
         aria-label={`Delete ${source.title}`}
-        className={button("danger", "sm")}
+        className={buttonClass("danger", "sm")}
       >
         {deleting ? "Deleting…" : "Delete"}
       </button>
@@ -341,7 +341,7 @@ function SourceCollections({
             type="button"
             onClick={() => remove(id)}
             aria-label={`Remove ${source.title} from ${names.get(id)}`}
-            className="flex size-6 cursor-pointer items-center justify-center rounded-full hover:bg-border-strong hover:text-fg"
+            className="flex size-8 cursor-pointer items-center justify-center rounded-full sm:size-6 hover:bg-border-strong hover:text-fg"
           >
             <XIcon className="size-3" />
           </button>
@@ -421,7 +421,7 @@ function YouTubeForm({ collections, onAdded }: { collections: Collection[]; onAd
             onChange={collection.setValue}
           />
         )}
-        <button type="submit" disabled={adding || !url.trim()} className={button("primary")}>
+        <button type="submit" disabled={adding || !url.trim()} className={buttonClass("primary")}>
           {adding && <Spinner />}
           {adding ? "Adding…" : playlist ? "Add playlist" : "Add video"}
         </button>
@@ -489,7 +489,7 @@ function UploadForm({ collections, onUploaded }: { collections: Collection[]; on
             onChange={collection.setValue}
           />
         )}
-        <button type="submit" disabled={uploading} className={button("secondary")}>
+        <button type="submit" disabled={uploading} className={buttonClass("secondary")}>
           {uploading && <Spinner />}
           {uploading ? "Uploading…" : "Upload"}
         </button>

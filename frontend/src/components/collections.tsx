@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { button, ErrorMessage, errorMessage, FIELD, FolderIcon, Panel, PlusIcon } from "@/components/ui";
+import { buttonClass, ErrorMessage, errorMessage, FIELD, FolderIcon, Panel, PlusIcon } from "@/components/ui";
 import { api, type Collection } from "@/lib/api";
 
 /** The Collection picked in a CollectionSelect: `chosen` is its id, or undefined when none
@@ -94,12 +94,17 @@ export function CollectionsPanel({
           maxLength={200}
           className={`${FIELD} min-w-0 flex-1`}
         />
-        <button type="submit" disabled={creating || !name.trim()} className={button("secondary")}>
+        <button type="submit" disabled={creating || !name.trim()} className={buttonClass("secondary")}>
           <PlusIcon />
           {creating ? "Creating…" : "Create"}
         </button>
       </form>
       {error && <ErrorMessage className="mt-3">{error}</ErrorMessage>}
+      {collections.length === 0 && (
+        <p className="mt-3 rounded-lg border border-dashed border-border-strong px-3 py-3 text-center text-sm text-fg-muted">
+          No Collections yet. Name one above, then add Sources into it.
+        </p>
+      )}
       {collections.length > 0 && (
         <ul className="mt-3 divide-y divide-border">
           {collections.map((c) => (
@@ -160,7 +165,7 @@ function CollectionRow({ collection, onChanged }: { collection: Collection; onCh
             autoFocus
             className={`${FIELD} min-w-0 flex-1 basis-40`}
           />
-          <button type="submit" disabled={busy || !name.trim()} className={button("primary", "sm")}>
+          <button type="submit" disabled={busy || !name.trim()} className={buttonClass("primary", "sm")}>
             Save
           </button>
           <button
@@ -170,7 +175,7 @@ function CollectionRow({ collection, onChanged }: { collection: Collection; onCh
               setName(collection.name);
               setError(null);
             }}
-            className={button("ghost", "sm")}
+            className={buttonClass("ghost", "sm")}
           >
             Cancel
           </button>
@@ -187,7 +192,7 @@ function CollectionRow({ collection, onChanged }: { collection: Collection; onCh
             </span>
           </span>
           <div className="flex shrink-0 gap-1">
-            <button type="button" onClick={() => setRenaming(true)} className={button("ghost", "sm")}>
+            <button type="button" onClick={() => setRenaming(true)} className={buttonClass("ghost", "sm")}>
               Rename
             </button>
             <button
@@ -195,7 +200,7 @@ function CollectionRow({ collection, onChanged }: { collection: Collection; onCh
               onClick={remove}
               disabled={busy}
               aria-label={`Delete the Collection ${collection.name}`}
-              className={button("ghost", "sm")}
+              className={buttonClass("ghost", "sm")}
             >
               Delete
             </button>

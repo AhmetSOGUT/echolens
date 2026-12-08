@@ -6,7 +6,7 @@ import { Fragment, useEffect, useState } from "react";
 import { CollectionSelect, useCollectionChoice } from "@/components/collections";
 import {
   ArrowLeftIcon,
-  button,
+  buttonClass,
   EmptyState,
   ErrorMessage,
   EYEBROW,
@@ -32,7 +32,7 @@ import {
 
 /** A Timestamp: a pill that jumps into the recording. */
 const TIMESTAMP_CLASS =
-  "inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full bg-accent-soft px-2.5 font-mono text-xs font-medium text-accent transition-colors hover:ring-1 hover:ring-accent";
+  "inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-full sm:min-h-8 bg-accent-soft px-2.5 font-mono text-xs font-medium text-accent transition-colors hover:ring-1 hover:ring-accent";
 
 const MARKER_CLASS =
   "mx-0.5 inline-flex min-w-5 items-center justify-center rounded bg-accent-soft px-1 align-text-top text-xs leading-5 font-semibold text-accent";
@@ -157,7 +157,7 @@ export function AskView() {
               type="button"
               onClick={newConversation}
               disabled={pending !== null}
-              className={button("secondary", "sm")}
+              className={buttonClass("secondary", "sm")}
             >
               New conversation
             </button>
@@ -227,7 +227,7 @@ export function AskView() {
             <button
               type="submit"
               disabled={pending !== null || !question.trim()}
-              className={button("primary")}
+              className={buttonClass("primary")}
             >
               {pending !== null ? <Spinner /> : <SendIcon />}
               {pending !== null ? "Searching…" : "Ask"}
@@ -406,7 +406,7 @@ function CitationHeader({
             </button>
             <Link
               href={transcriptHref}
-              className="inline-flex min-h-8 items-center gap-1 rounded-md px-1 text-xs text-fg-muted hover:text-fg hover:underline"
+              className="inline-flex min-h-10 items-center gap-1 rounded-md px-1 text-xs sm:min-h-8 text-fg-muted hover:text-fg hover:underline"
             >
               <FileTextIcon className="size-3.5" />
               Transcript
