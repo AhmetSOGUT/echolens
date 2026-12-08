@@ -8,13 +8,19 @@ ENV UV_COMPILE_BYTECODE=1 \
 
 WORKDIR /app
 
+# `--extra local --extra gpu` adds the CUDA libraries (docker-compose.gpu.yml sets it).
+ARG EXTRAS="--extra local"
+
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --extra local --no-install-project
+RUN uv sync --frozen --no-dev $EXTRAS --no-install-project
 
 COPY src ./src
-RUN uv sync --frozen --no-dev --extra local
+RUN uv sync --frozen --no-dev $EXTRAS
 
+# LD_LIBRARY_PATH: where the `gpu` extra puts cuBLAS and cuDNN (absent, and harmless, in the
+# CPU image).
 ENV PATH="/app/.venv/bin:$PATH" \
+    LD_LIBRARY_PATH=/app/.venv/lib/python3.12/site-packages/nvidia/cublas/lib:/app/.venv/lib/python3.12/site-packages/nvidia/cudnn/lib \
     ECHOLENS_DATA_DIR=/data \
     HF_HOME=/models \
     ECHOLENS_MODEL_CACHE_DIR=/models/fastembed

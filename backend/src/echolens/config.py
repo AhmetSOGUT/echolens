@@ -1,6 +1,6 @@
 import warnings
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -8,7 +8,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from echolens.licensing import LicensePolicy
 
 TranscriptionProvider = Literal["faster-whisper", "groq"]
-GenerationProvider = Literal["groq", "gemini", "openrouter"]
+GenerationProvider = Literal["groq", "gemini", "openrouter", "ollama"]
 
 
 class Settings(BaseSettings):
@@ -47,6 +47,9 @@ class Settings(BaseSettings):
         "openrouter",
     ]
 
+    # The Hardware Profile `echolens setup` last wrote (its settings follow from it).
+    hardware_profile: str | None = None
+
     # Providers' keys and models
     groq_api_key: str | None = None
     groq_model: str = "openai/gpt-oss-120b"
@@ -54,6 +57,9 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-flash-lite-latest"
     openrouter_api_key: str | None = None
     openrouter_model: str = "openai/gpt-oss-120b:free"
+    # Ollama: local models, no key (the gpu-8gb+ profile). Docker reaches the host's Ollama.
+    ollama_url: str = "http://localhost:11434"
+    ollama_model: str = "qwen2.5:7b"
 
     # Transcription
     groq_whisper_model: str = "whisper-large-v3-turbo"
@@ -98,6 +104,12 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             return [name.strip() for name in value.split(",") if name.strip()]
         return value
+
+    @classmethod
+    def from_file(cls, env_file: Path, **overrides: Any) -> "Settings":
+        """The settings in `env_file` (rather than the default `.env`), under the environment;
+        `overrides` win over both."""
+        return cls(_env_file=env_file, **overrides)  # type: ignore[call-arg]
 
     @property
     def uploads_dir(self) -> Path:

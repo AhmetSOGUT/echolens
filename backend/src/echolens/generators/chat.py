@@ -1,6 +1,7 @@
 """Language models behind OpenAI-compatible chat APIs: answer generation, query rewriting
 and speaker name extraction. Groq (gpt-oss-120b, ~1K requests/day free), Gemini (Flash-Lite,
-free tier) and OpenRouter (free models) all speak this API."""
+free tier) and OpenRouter (free models) all speak this API, and so does Ollama (local models,
+the gpu-8gb+ profile)."""
 
 import json
 from collections.abc import AsyncIterator, Sequence
@@ -28,7 +29,9 @@ class ChatApi:
     name: str  # how provider chains name it, e.g. "groq"
     label: str  # how messages name it, e.g. "Groq"
     url: str
-    key_variable: str  # the setting that holds its API key
+    key_variable: str | None  # the setting that holds its API key; None: needs none
+    # Runs on this machine (Ollama): not running, or without the model, is "not set up".
+    local: bool = False
 
 
 GROQ = ChatApi(
@@ -47,6 +50,12 @@ OPENROUTER = ChatApi(
     "ECHOLENS_OPENROUTER_API_KEY",
 )
 CHAT_APIS = {api.name: api for api in (GROQ, GEMINI, OPENROUTER)}
+
+
+def ollama_api(url: str) -> ChatApi:
+    """Ollama's OpenAI-compatible API at `url` (ECHOLENS_OLLAMA_URL)."""
+    return ChatApi("ollama", "Ollama", f"{url.rstrip('/')}/v1/chat/completions", None, local=True)
+
 
 # Rate limited; out of credits (OpenRouter); overloaded (Gemini's free tier, at busy times).
 _UNAVAILABLE = {
@@ -187,6 +196,8 @@ class ChatClient:
         return content if isinstance(content, str) else ""
 
     def _headers(self) -> dict[str, str]:
+        if self.api.key_variable is None:
+            return {}
         if not self._api_key:
             raise GenerationUnavailable(
                 f"{self.api.label} needs an API key: set {self.api.key_variable}."
@@ -206,6 +217,9 @@ class ChatClient:
         }
 
     def _unreachable(self, exc: httpx.HTTPError) -> GenerationError:
+        if self.api.local and isinstance(exc, httpx.ConnectError):
+            base_url = self.api.url.removesuffix("/v1/chat/completions")
+            return GenerationUnavailable(f"{self.api.label} isn't running at {base_url}.")
         return GenerationError(f"Could not reach {self.api.label}: {type(exc).__name__}.")
 
     def _raise_for_status(self, response: httpx.Response) -> None:
@@ -214,6 +228,10 @@ class ChatClient:
             raise GenerationUnavailable(
                 reason.format(label=label),
                 retry_after_seconds=retry_after(response),
+            )
+        if self.api.local and response.status_code == 404:
+            raise GenerationUnavailable(
+                f"{label} doesn't have {self.model}: run `ollama pull {self.model}`."
             )
         if response.status_code >= 400:
             raise GenerationError(f"{label} returned an error (HTTP {response.status_code}).")

@@ -8,6 +8,7 @@ from echolens.generators.chat import (
     ChatClient,
     ChatQueryRewriter,
     ChatSpeakerExtractor,
+    ollama_api,
 )
 from echolens.rewriting import QueryRewriter
 from echolens.speakers import SpeakerExtractor
@@ -19,11 +20,13 @@ def _clients(settings: Settings) -> list[ChatClient]:
         "groq": (settings.groq_api_key, settings.groq_model),
         "gemini": (settings.gemini_api_key, settings.gemini_model),
         "openrouter": (settings.openrouter_api_key, settings.openrouter_model),
+        "ollama": (None, settings.ollama_model),
     }
+    apis = CHAT_APIS | {"ollama": ollama_api(settings.ollama_url)}
     clients = []
     for name in dict.fromkeys(settings.generation_chain):
         api_key, model = keys_and_models[name]
-        clients.append(ChatClient(CHAT_APIS[name], api_key=api_key, model=model))
+        clients.append(ChatClient(apis[name], api_key=api_key, model=model))
     return clients
 
 
