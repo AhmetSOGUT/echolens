@@ -29,6 +29,7 @@ from tests.fakes import (
     SEARCH_TALK,
     FakeEmbedder,
     FakeGenerator,
+    FakeQueryRewriter,
     FakeSpeakerExtractor,
     FakeTranscriber,
     FakeYouTubeResolver,
@@ -40,10 +41,13 @@ FLAKY_VIDEO_ID = "e2eFlaky002"
 PLAYLIST = Playlist(title="Search talks", video_ids=["e2eSteady01", FLAKY_VIDEO_ID])
 # A video the Collections test adds into a Collection: the search talk under its own title.
 COLLECTED_VIDEO_ID = "e2eCollect1"
+# A video the conversation test asks about: a talk about bees, under its own title.
+CONVERSATION_VIDEO_ID = "e2eConvo001"
 TITLES = {
     "e2eSteady01": "Steady talk",
     FLAKY_VIDEO_ID: "Flaky talk",
     COLLECTED_VIDEO_ID: "Collected talk",
+    CONVERSATION_VIDEO_ID: "Conversation recording",
 }
 # The playlist's talks are about something else, so they never tie with the search talk
 # in another test's answer.
@@ -52,6 +56,13 @@ GARDENING_TALK = Transcript(
     segments=[
         TranscriptSegment(0.0, 15.0, "Tomatoes need plenty of sun."),
         TranscriptSegment(15.0, 30.0, "Water them early in the morning."),
+    ],
+)
+BEES_TALK = Transcript(
+    language="en",
+    segments=[
+        TranscriptSegment(0.0, 15.0, "Bees dance to point the hive at flowers."),
+        TranscriptSegment(15.0, 30.0, "Honey never spoils."),
     ],
 )
 
@@ -80,16 +91,19 @@ class E2EYouTubeResolver(FakeYouTubeResolver):
 
 
 class E2ETranscriber(FakeTranscriber):
-    """The fake Whisper: the playlist's talks are about gardening, any other video is the
-    search talk."""
+    """The fake Whisper: the playlist's talks are about gardening, the conversation test's
+    about bees, any other video is the search talk."""
 
     def __init__(self) -> None:
         super().__init__(transcript=SEARCH_TALK)
 
     async def transcribe(self, media_path: Path) -> Transcript:
         transcript = await super().transcribe(media_path)
-        if (await anyio.Path(media_path).read_text()) in PLAYLIST.video_ids:
+        video_id = await anyio.Path(media_path).read_text()
+        if video_id in PLAYLIST.video_ids:
             return GARDENING_TALK
+        if video_id == CONVERSATION_VIDEO_ID:
+            return BEES_TALK
         return transcript
 
 
@@ -160,6 +174,7 @@ def create_e2e_app() -> FastAPI:
         settings,
         embedder=FakeEmbedder(),
         generator=FakeGenerator(),
+        rewriter=FakeQueryRewriter(),
         youtube=E2EYouTubeResolver(),
     )
     api_lifespan = app.router.lifespan_context

@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     model_cache_dir: Path | None = None  # where local models are downloaded; Docker: /models
     ask_top_k: int = 8
     ask_min_score: float = 0.4  # bge-m3 cosine similarity below this counts as irrelevant
+    # How many of the conversation's last turns a follow-up is rewritten with.
+    ask_history_turns: int = 3
 
     # Answer generation (Groq free tier; uses ECHOLENS_GROQ_API_KEY)
     generator_model: str = "openai/gpt-oss-120b"

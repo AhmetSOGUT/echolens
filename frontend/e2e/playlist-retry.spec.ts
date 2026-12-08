@@ -29,5 +29,6 @@ test("a playlist adds each video, a failed one can be retried, and re-adding add
   await expect(page.getByRole("status")).toHaveText(
     "Added 0 videos from “Search talks”. 2 videos already in the archive.",
   );
-  await expect(page.getByRole("listitem").filter({ hasText: "talk" })).toHaveCount(2);
+  // Only this playlist's talks: other tests add to the same archive at the same time.
+  await expect(page.getByRole("listitem").filter({ hasText: /Steady talk|Flaky talk/ })).toHaveCount(2);
 });

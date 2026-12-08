@@ -1,7 +1,7 @@
 """Ask: retrieve the chunks relevant to a question and answer from them with Citations."""
 
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 
 import asyncpg
@@ -11,6 +11,7 @@ from echolens.chunk_index import ChunkIndex, ScoredChunk
 from echolens.embedding import Embedder
 from echolens.generation import AnswerCutOff, AnswerGenerator, AnswerReader, CitableChunk
 from echolens.ingestion import CitedSource
+from echolens.rewriting import ConversationTurn, QueryRewriter
 from echolens.sources import SourceKind
 
 NOT_FOUND = "I couldn't find an answer to that in the archive."
@@ -39,6 +40,9 @@ class Answer:
     found: bool
     text: str
     citations: list[Citation]
+    # The standalone query a follow-up was rewritten into, and searched for; None for the
+    # first question in a conversation, which is searched for as asked.
+    rewritten_query: str | None = None
 
 
 @dataclass(frozen=True)
@@ -48,7 +52,8 @@ class AnswerDelta:
     text: str
 
 
-_NOT_FOUND_ANSWER = Answer(found=False, text=NOT_FOUND, citations=[])
+def _not_found(rewritten_query: str | None) -> Answer:
+    return Answer(found=False, text=NOT_FOUND, citations=[], rewritten_query=rewritten_query)
 
 
 async def ask_streaming(
@@ -61,15 +66,23 @@ async def ask_streaming(
     top_k: int,
     min_score: float,
     source_ids: set[uuid.UUID] | None = None,
+    history: Sequence[ConversationTurn] = (),
+    rewriter: QueryRewriter,
 ) -> AsyncIterator[AnswerDelta | Answer]:
     """Answer from the archive only: from the given Sources, or from all of them when
-    `source_ids` is None. Yields the answer's text in pieces as it is generated, then the
-    Answer with its Citations, always last. When nothing relevant is retrieved, or the
-    generator finds the evidence insufficient, the Answer is NOT_FOUND; its text replaces
-    any pieces streamed before."""
+    `source_ids` is None. A follow-up, a question asked after the conversation's earlier
+    turns in `history` (oldest first), is first rewritten into a standalone query; that
+    query is searched for and answered. Yields the answer's text in pieces as it is
+    generated, then the Answer with its Citations, always last. When nothing relevant is
+    retrieved, or the generator finds the evidence insufficient, the Answer is NOT_FOUND;
+    its text replaces any pieces streamed before."""
     if source_ids is not None and not source_ids:
-        yield _NOT_FOUND_ANSWER
+        yield _not_found(None)  # nothing to search: no need to rewrite a follow-up
         return
+    rewritten_query = None
+    if history:
+        rewritten_query = await rewriter.rewrite(question, history)
+        question = rewritten_query
     hits = await index.search(
         await embedder.embed_query(question), limit=top_k, source_ids=source_ids
     )
@@ -81,7 +94,7 @@ async def ask_streaming(
         for number, hit in enumerate((h for h in hits if h.source_id in sources), start=1)
     }
     if not retrieved:
-        yield _NOT_FOUND_ANSWER
+        yield _not_found(rewritten_query)
         return
 
     passages = [
@@ -109,7 +122,7 @@ async def ask_streaming(
     else:
         generated = reader.finish()
     if not generated.found:
-        yield _NOT_FOUND_ANSWER
+        yield _not_found(rewritten_query)
         return
     yield Answer(
         found=True,
@@ -118,6 +131,7 @@ async def ask_streaming(
             _citation(number, *retrieved[number], generated.translations.get(number))
             for number in generated.cited
         ],
+        rewritten_query=rewritten_query,
     )
 
 

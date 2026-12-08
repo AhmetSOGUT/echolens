@@ -96,6 +96,14 @@ export type Answer = {
   found: boolean;
   answer: string;
   citations: Citation[];
+  /** What a follow-up was rewritten into and searched for; null for a first question. */
+  rewritten_query: string | null;
+};
+
+/** An earlier question in the conversation and the answer it got. */
+export type ConversationTurn = {
+  question: string;
+  answer: string;
 };
 
 export class ApiError extends Error {
@@ -175,15 +183,17 @@ export const api = {
   deleteCollection: (id: string) => requestNoContent(`/collections/${id}`, { method: "DELETE" }),
   removeFromCollection: (collectionId: string, sourceId: string) =>
     requestNoContent(`/collections/${collectionId}/sources/${sourceId}`, { method: "DELETE" }),
-  /** Within the Collection `collectionId`, or the whole archive when none is given. Calls
-   * `onText` with the answer's text so far as it streams in; resolves to the final Answer,
-   * whose text replaces it. */
+  /** Within the Collection `collectionId`, or the whole archive when none is given. With a
+   * `history` (the conversation so far, oldest first) the question is a follow-up, rewritten
+   * with it before the search. Calls `onText` with the answer's text so far as it streams
+   * in; resolves to the final Answer, whose text replaces it. */
   ask: async (
     question: string,
     collectionId: string | undefined,
+    history: ConversationTurn[],
     onText: (text: string) => void,
   ): Promise<Answer> => {
-    const init = postJson({ question, collection_id: collectionId ?? null });
+    const init = postJson({ question, collection_id: collectionId ?? null, history });
     const response = await fetchOk("/ask", {
       ...init,
       headers: { ...init.headers, Accept: "text/event-stream" },

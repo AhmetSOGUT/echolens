@@ -1,12 +1,13 @@
-"""Groq-hosted open models (free tier: gpt-oss-120b, ~1K requests/day): answer generation
-and speaker name extraction."""
+"""Groq-hosted open models (free tier: gpt-oss-120b, ~1K requests/day): answer generation,
+query rewriting and speaker name extraction."""
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 
 import httpx
 
 from echolens.generation import REPLY_FORMAT, AnswerCutOff, CitableChunk, GenerationError
+from echolens.rewriting import ConversationTurn
 from echolens.speakers import SpeakerExtractionError, Speakers
 from echolens.transcription import format_timestamp
 
@@ -181,6 +182,65 @@ class GroqAnswerGenerator:
             transport=self._transport,
         ):
             yield content
+
+
+REWRITE_PROMPT = """\
+You rewrite the user's follow-up question about a video and podcast archive into a \
+standalone question, which a search engine will run without seeing the conversation.
+
+- Replace pronouns and references ("that", "he", "the second point") with what they refer \
+to in the conversation: names, topics, claims.
+- Keep the follow-up's meaning and its language. Don't answer it, don't add facts.
+- If the follow-up already stands on its own, return it unchanged.
+
+Reply with a JSON object only: {"query": "<standalone question>"}"""
+
+
+def _rewrite_prompt(question: str, history: Sequence[ConversationTurn]) -> str:
+    turns = [f"User: {t.question}\nAssistant: {t.answer}" for t in history]
+    return "Conversation:\n\n" + "\n\n".join(turns) + f"\n\nFollow-up: {question}"
+
+
+def _read_query(content: str) -> str | None:
+    """The standalone question in the model's JSON reply; None when it gave none."""
+    try:
+        query = json.loads(content)["query"]
+    except (ValueError, LookupError, TypeError):
+        return None
+    if not isinstance(query, str):
+        return None
+    return query.strip() or None
+
+
+class GroqQueryRewriter:
+    """Rewrites a follow-up into a standalone query from the conversation's recent turns."""
+
+    def __init__(
+        self,
+        *,
+        api_key: str | None,
+        model: str,
+        timeout_seconds: float = 30,
+        transport: httpx.AsyncBaseTransport | None = None,  # tests pass a fake Groq
+    ) -> None:
+        self._api_key = api_key
+        self._model = model
+        self._timeout = timeout_seconds
+        self._transport = transport
+
+    async def rewrite(self, question: str, history: Sequence[ConversationTurn]) -> str:
+        content = await _chat_json(
+            api_key=self._api_key,
+            model=self._model,
+            system=REWRITE_PROMPT,
+            user=_rewrite_prompt(question, history),
+            timeout_seconds=self._timeout,
+            transport=self._transport,
+        )
+        query = _read_query(content)
+        if query is None:
+            raise GenerationError("Groq returned an unreadable rewritten question.")
+        return query
 
 
 SPEAKERS_PROMPT = """\

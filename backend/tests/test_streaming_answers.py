@@ -66,6 +66,7 @@ async def test_an_answer_the_evidence_does_not_support_streams_only_the_not_foun
                 "found": False,
                 "answer": "I couldn't find an answer to that in the archive.",
                 "citations": [],
+                "rewritten_query": None,
             },
         )
     ]
