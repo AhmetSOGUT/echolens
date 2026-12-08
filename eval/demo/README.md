@@ -49,5 +49,5 @@ Two follow-ups failed because Gemini was overloaded or rate limited when their q
 rewritten. The latency includes waiting for the free tier.
 
 The CI gate stays on the seed set (`eval/seed`, ADR 0005). Embedding this corpus with
-Gemini takes hundreds of requests, which would use up the free tier's daily quota in a few
-pushes.
+Gemini takes over a hundred requests (115 chunks and 20 questions); the attempt to measure it
+used up the free tier's daily embedding quota, and every push would spend that much again.
