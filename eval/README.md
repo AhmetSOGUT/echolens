@@ -128,8 +128,9 @@ The public demo's golden set (#20) is built over its archive:
 2. `echolens eval corpus --out ../eval/demo/corpus.json`, then `echolens eval draft` over it
    (about 4 questions and 1 follow-up per Source, in Turkish) into `eval/demo/golden.json`.
 3. The maintainer reviews every draft: fixes or deletes it, and sets `"reviewed": true`.
-4. `eval retrieval` per configuration and `eval compare` make the README table; the CI gate's
-   thresholds are set a little below the gate configuration's result.
+4. `eval retrieval` per configuration and `eval compare` make the results table
+   ([`demo/README.md`](demo/README.md)). The CI gate stays on the seed set: embedding the
+   demo corpus with Gemini on every push would use up the free tier's daily quota.
 5. `echolens archive export demo.jsonl.gz` writes the pre-built archive the demo deployment
    imports (`echolens archive import`; see [ADR 0008](../docs/adr/0008-archive-bundles.md)).
 6. `bash scripts/deploy-demo.sh` deploys it with the demo (see

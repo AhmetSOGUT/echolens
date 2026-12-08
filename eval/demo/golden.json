@@ -1,0 +1,280 @@
+{
+  "corpus": "corpus.json",
+  "questions": [
+    {
+      "id": "pHB-m-ZITw4-1",
+      "question": "Etienne Dilocker sunumunun çoğunu hangi konuya ayırmayı planlıyor?",
+      "expected": [
+        {
+          "source": "pHB-m-ZITw4",
+          "start_seconds": 0.0,
+          "end_seconds": 50.32
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "pHB-m-ZITw4-follow-up-1",
+      "question": "Peki bu sistem ne kadar güncel verilerle çalışabilir?",
+      "expected": [
+        {
+          "source": "pHB-m-ZITw4",
+          "start_seconds": 140.64,
+          "end_seconds": 193.44
+        }
+      ],
+      "history": [
+        {
+          "question": "Vektör aramasında geleneksel arama ile nasıl birleştirilir?",
+          "answer": "Geleneksel arama ile vektör tabanlı arama, karşılıklı sıra birleşimi (reciprocal rank fusion) kullanılarak sonuçlar karıştırılır ve böylece daha iyi sonuçlar elde edilir."
+        }
+      ],
+      "standalone": "Vektör arama sistemi, sık değişen taze verilerle ne kadar güncel çalışabilir?",
+      "reviewed": true
+    },
+    {
+      "id": "pHB-m-ZITw4-2",
+      "question": "Roaring bitmap entegrasyonu LSM deposundaki sıkıştırma işlemlerini ve verimliliği nasıl etkiler?",
+      "expected": [
+        {
+          "source": "pHB-m-ZITw4",
+          "start_seconds": 341.08,
+          "end_seconds": 399.68
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "pHB-m-ZITw4-3",
+      "question": "Weaviate'in yeni sürümünde ters indeks Block-Max WAND ile yeniden yazılınca kaç kat hızlandı?",
+      "expected": [
+        {
+          "source": "pHB-m-ZITw4",
+          "start_seconds": 535.56,
+          "end_seconds": 588.72
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "rqU2pPGK6jM-1",
+      "question": "RAG ne demek ve hangi sorunu çözmek için ortaya çıktı?",
+      "expected": [
+        {
+          "source": "rqU2pPGK6jM",
+          "start_seconds": 0.0,
+          "end_seconds": 46.44
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "rqU2pPGK6jM-follow-up-1",
+      "question": "Bunu geleneksel yöntemlerle karşılaştırdıklarında ne gibi bir performans artışı gözlemlemişler?",
+      "expected": [
+        {
+          "source": "rqU2pPGK6jM",
+          "start_seconds": 325.8,
+          "end_seconds": 387.92
+        }
+      ],
+      "history": [
+        {
+          "question": "Büyük dil modellerinin soru-cevap yeteneğini artırmak için belgeler nasıl bölünmelidir?",
+          "answer": "Belgeler, paragraflar yerine her bir konunun temel birim olarak ele alındığı şekilde bölündüğünde performans büyük ölçüde artmaktadır."
+        }
+      ],
+      "standalone": "Konu tabanlı belge bölme yöntemi, standart paragraf tabanlı bölme yöntemiyle karşılaştırıldığında büyük dil modellerinin soru-cevap yeteneğinde ne kadarlık bir performans artışı sağlamaktadır?",
+      "reviewed": true
+    },
+    {
+      "id": "rqU2pPGK6jM-2",
+      "question": "Büyük dil modellerinde daha ayrıntılı bir görünüm elde etmek için bilgi çıkarıcılar belgenin hangi kısımlarına uygulanır?",
+      "expected": [
+        {
+          "source": "rqU2pPGK6jM",
+          "start_seconds": 647.56,
+          "end_seconds": 697.32
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "rqU2pPGK6jM-3",
+      "question": "Arama kalitesini ölçmek için kimin hazırladığı soru-cevap çiftleri kullanılıyor?",
+      "expected": [
+        {
+          "source": "rqU2pPGK6jM",
+          "start_seconds": 964.78,
+          "end_seconds": 1015.26
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "17birKikjLg-1",
+      "question": "Nina hangi çalışma grubunun üyesi?",
+      "expected": [
+        {
+          "source": "17birKikjLg",
+          "start_seconds": 1.04,
+          "end_seconds": 53.33
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "17birKikjLg-follow-up-1",
+      "question": "Bunun dışında sistemin düzgün çalışması için hangi parça gereklidir?",
+      "expected": [
+        {
+          "source": "17birKikjLg",
+          "start_seconds": 312.65,
+          "end_seconds": 360.17
+        }
+      ],
+      "history": [
+        {
+          "question": "Yapay zeka ajanlarının hafıza bileşenini oluşturan temel unsurlar nelerdir?",
+          "answer": "Konuşma geçmişi, görev bağlamı ve sistem tercihleri bir ajanın hafıza parçasını oluşturur."
+        }
+      ],
+      "standalone": "Yapay zeka ajanlarının altyapısında hafıza dışında hangi orkestrasyon parçaları yer alır?",
+      "reviewed": true
+    },
+    {
+      "id": "17birKikjLg-2",
+      "question": "Hata ayıklama (debug) ajanına yöneltilen önceden hazırlanmış sorunun içeriği nedir?",
+      "expected": [
+        {
+          "source": "17birKikjLg",
+          "start_seconds": 678.01,
+          "end_seconds": 729.45
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "17birKikjLg-3",
+      "question": "İç içe ajan örneğinde GitHub, küme ve Helm işleri hangi araç ya da ajana veriliyor?",
+      "expected": [
+        {
+          "source": "17birKikjLg",
+          "start_seconds": 1038.45,
+          "end_seconds": 1087.61
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "kpQh35r3d24-1",
+      "question": "Francisco'nun Red Hat'teki mevcut rolü nedir?",
+      "expected": [
+        {
+          "source": "kpQh35r3d24",
+          "start_seconds": 0.72,
+          "end_seconds": 51.58
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "kpQh35r3d24-follow-up-1",
+      "question": "Peki bu seçilenler daha sonra modele nasıl aktarılıyor?",
+      "expected": [
+        {
+          "source": "kpQh35r3d24",
+          "start_seconds": 381.39,
+          "end_seconds": 461.07
+        }
+      ],
+      "history": [
+        {
+          "question": "Büyük dil modellerine bilgi vermek için veri parçaları nasıl seçiliyor?",
+          "answer": "Sistem, aranan veriler arasındaki mesafe metriğini hesaplayıp sıralar ve kural olarak en yakın üst K parçayı seçer."
+        }
+      ],
+      "standalone": "Seçilen en yakın veri parçaları büyük dil modelinin prompt kısmına nasıl aktarılıyor?",
+      "reviewed": true
+    },
+    {
+      "id": "kpQh35r3d24-2",
+      "question": "Şirketler model eğitimi için GPU almadan CPU'larını kullanabilir mi?",
+      "expected": [
+        {
+          "source": "kpQh35r3d24",
+          "start_seconds": 853.82,
+          "end_seconds": 947.22
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "kpQh35r3d24-3",
+      "question": "Wikipedia veri seti kullanılarak yapılan örnek uygulamada kaç adet gözlem ve her biri için kaç boyutlu gömme kullanılmıştır?",
+      "expected": [
+        {
+          "source": "kpQh35r3d24",
+          "start_seconds": 1347.88,
+          "end_seconds": 1444.72
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "qlskk_X98ng-1",
+      "question": "Yapay zeka, makine öğrenmesi ve derin öğrenme kavramları birbirleriyle nasıl bir ilişki içindedir?",
+      "expected": [
+        {
+          "source": "qlskk_X98ng",
+          "start_seconds": 1.58,
+          "end_seconds": 52.68
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "qlskk_X98ng-follow-up-1",
+      "question": "Peki geçmişteki sistemler bu öğrenme işini nasıl yapıyordu?",
+      "expected": [
+        {
+          "source": "qlskk_X98ng",
+          "start_seconds": 168.78,
+          "end_seconds": 214.28
+        }
+      ],
+      "history": [
+        {
+          "question": "Makine öğrenmesi tam olarak neyi ifade eder?",
+          "answer": "Geleneksel bilgisayar programlamasının aksine, sistemlerin verilerden öğrenmesini sağlayan algoritmalar ve teknikler bütünüdür."
+        }
+      ],
+      "standalone": "Geçmişteki ilk uzman sistemler verilerden öğrenme sürecini nasıl gerçekleştiriyordu?",
+      "reviewed": true
+    },
+    {
+      "id": "qlskk_X98ng-2",
+      "question": "E-ticaret sitelerinde müşterileri gruplamak için hangi öğrenme yöntemi kullanılıyor?",
+      "expected": [
+        {
+          "source": "qlskk_X98ng",
+          "start_seconds": 393.78,
+          "end_seconds": 440.78
+        }
+      ],
+      "reviewed": true
+    },
+    {
+      "id": "qlskk_X98ng-3",
+      "question": "Akıllı telefonlardaki kelime veya cümle tamamlama özelliklerinin arka planında hangi yapay zeka öğrenme modeli yer almaktadır?",
+      "expected": [
+        {
+          "source": "qlskk_X98ng",
+          "start_seconds": 560.78,
+          "end_seconds": 607.78
+        }
+      ],
+      "reviewed": true
+    }
+  ]
+}
