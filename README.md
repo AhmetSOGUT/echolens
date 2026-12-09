@@ -53,7 +53,7 @@ Measured on the demo archive: five Creative Commons talks (four English, one Tur
 
 Answers were judged by the generation chain on Gemini's free tier; the two unanswered follow-ups failed because it was overloaded or rate limited, and the latency includes waiting for it. CI gates retrieval quality on a smaller seed set on every push ([ADR 0005](docs/adr/0005-retrieval-gate-with-gemini-embeddings.md)).
 
-There is no public live demo yet: free Hugging Face Docker Spaces now need a paid plan ([ADR 0009](docs/adr/0009-demo-on-free-hosting.md)). Running it locally takes one command.
+There is no hosted demo: the flow above is recorded from a local run, which takes one command.
 
 ## Quick start
 
@@ -155,7 +155,6 @@ v1 is a single-user archive of YouTube videos and uploaded files. Planned for v2
 - **Speaker diarization:** transcripts that say who is talking, rather than names guessed from the description.
 - **Slide OCR:** text on the slides of a talk, searchable alongside what was said.
 - **Accounts and permissions:** several users, each with their own archive and shared Collections.
-- **A public live demo**, once there is free hosting that fits it.
 
 ## Demo corpus
 

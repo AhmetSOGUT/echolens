@@ -78,10 +78,21 @@ jobs:
             echo "::warning::The GEMINI_API_KEY secret isn't set: the retrieval quality gate was skipped."
             exit 0
           fi
+          set +e
           uv run echolens eval retrieval --golden ../eval/seed/golden.json \
             --top-k "$TOP_K" --min-score 0 --retrieval hybrid --reranker none \
             --recall-k "$RECALL_K" \
-            --min-recall "$MIN_RECALL" --min-mrr "$MIN_MRR" --out retrieval-report.json
+            --min-recall "$MIN_RECALL" --min-mrr "$MIN_MRR" --out retrieval-report.json \
+            2>&1 | tee gate.log
+          status=${PIPESTATUS[0]}
+          set -e
+          # Gemini's free quota is shared with local evaluations; when it's used up the gate
+          # can't measure anything, so it warns instead of failing the change.
+          if [ "$status" -ne 0 ] && grep -q "Gemini's rate limit or quota was reached" gate.log; then
+            echo "::warning::Gemini's free quota is used up: the retrieval quality gate was skipped. Re-run the job once it resets."
+            exit 0
+          fi
+          exit "$status"
       - name: Upload the retrieval report
         if: always()
         uses: actions/upload-artifact@v4
