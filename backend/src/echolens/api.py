@@ -2,7 +2,7 @@ import functools
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from typing import Annotated
@@ -13,12 +13,18 @@ from fastapi import FastAPI, Form, HTTPException, Request, Response, UploadFile,
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from opentelemetry.trace import TracerProvider
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
-from echolens import asking, db, ingestion, source_collections, telemetry
+from echolens import asking, conversations, db, ingestion, source_collections, telemetry
 from echolens.chunk_index import ChunkIndex
 from echolens.config import Settings
-from echolens.demo import RateLimiter, ReadOnlyMiddleware, client_address, retry_after
+from echolens.demo import (
+    READ_ONLY_DETAIL,
+    RateLimiter,
+    ReadOnlyMiddleware,
+    client_address,
+    retry_after,
+)
 from echolens.embedders import build_embedder
 from echolens.embedding import Embedder, EmbeddingError
 from echolens.generation import AnswerGenerator, GenerationError
@@ -197,13 +203,33 @@ class TurnIn(BaseModel):
         return answer[:_MAX_TURN_ANSWER_CHARS]
 
 
+# More Sources than a self-hosted archive holds; the scope is sent with every question.
+_MAX_SCOPED_SOURCES = 10_000
+
+
 class AskIn(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     # Answer only from this Collection's Sources; from the whole archive when None.
     collection_id: uuid.UUID | None = None
+    # Answer only from these Sources (none: nothing is found); from the whole archive when
+    # None. Not together with `collection_id`.
+    source_ids: list[uuid.UUID] | None = Field(default=None, max_length=_MAX_SCOPED_SOURCES)
     # The conversation so far, oldest first; only its last few turns are used. When there
     # is any, the question is a follow-up and is rewritten into a standalone query first.
     history: list[TurnIn] = Field(default_factory=list, max_length=50)
+    # A stored conversation to continue: its turns are the history, and the answered
+    # question is added to it. Not together with `history`.
+    conversation_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _one_scope_and_one_history(self) -> "AskIn":
+        if self.collection_id is not None and self.source_ids is not None:
+            raise ValueError("Scope a question to a Collection or to Sources, not both.")
+        if self.conversation_id is not None and self.history:
+            raise ValueError(
+                "A stored conversation brings its own history: send no `history` with it."
+            )
+        return self
 
 
 class CitationOut(BaseModel):
@@ -282,6 +308,48 @@ def _recent_turns(history: list[TurnIn], turns: int) -> list[ConversationTurn]:
     return [ConversationTurn(t.question, t.answer) for t in recent]
 
 
+class ConversationIn(BaseModel):
+    # The Sources it starts scoped to; the whole archive when None.
+    source_ids: list[uuid.UUID] | None = Field(default=None, max_length=_MAX_SCOPED_SOURCES)
+
+
+class ConversationOut(BaseModel):
+    id: uuid.UUID
+    # The first question; empty until one is asked.
+    title: str
+    # The Sources its last question was scoped to; null for the whole archive.
+    source_ids: list[uuid.UUID] | None
+    created_at: datetime
+    # When a question was last added to it.
+    updated_at: datetime
+    turn_count: int
+
+    @classmethod
+    def of(cls, conversation: conversations.Conversation) -> "ConversationOut":
+        return cls(**conversation.__dict__)
+
+
+class StoredTurnOut(BaseModel):
+    question: str
+    answer: AnswerOut
+
+
+class ConversationDetailOut(ConversationOut):
+    # Oldest first.
+    turns: list[StoredTurnOut]
+
+
+async def _stored(
+    events: AsyncIterator[asking.AnswerDelta | asking.Answer],
+    save: Callable[[asking.Answer], Awaitable[None]],
+) -> AsyncIterator[asking.AnswerDelta | asking.Answer]:
+    """The Ask events, with the Answer saved before it is passed on."""
+    async for event in events:
+        if isinstance(event, asking.Answer):
+            await save(event)
+        yield event
+
+
 def _pool(request: Request) -> asyncpg.Pool:
     pool: asyncpg.Pool = request.app.state.pool
     return pool
@@ -349,6 +417,12 @@ def create_app(
         request: Request, exc: source_collections.UnknownCollection
     ) -> JSONResponse:
         return JSONResponse({"detail": "Collection not found."}, status.HTTP_404_NOT_FOUND)
+
+    @app.exception_handler(conversations.UnknownConversation)
+    async def unknown_conversation(
+        request: Request, exc: conversations.UnknownConversation
+    ) -> JSONResponse:
+        return JSONResponse({"detail": "Conversation not found."}, status.HTTP_404_NOT_FOUND)
 
     @app.exception_handler(source_collections.NameTaken)
     async def name_taken(request: Request, exc: source_collections.NameTaken) -> JSONResponse:
@@ -544,15 +618,29 @@ def create_app(
         },
     )
     async def ask(request: Request, body: AskIn) -> Response:
-        """Answer a question from the archive, or from one Collection, with a Citation for
-        every claim. With `Accept: text/event-stream` the answer streams as it is written."""
+        """Answer a question from the archive, from one Collection or from the given Sources,
+        with a Citation for every claim. With `Accept: text/event-stream` the answer streams
+        as it is written. With a `conversation_id`, the question continues that stored
+        conversation and is added to it once answered."""
         question = body.question.strip()
         if not question:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The question is empty.")
+        if settings.read_only and body.conversation_id is not None:
+            # Storing the answer would change the archive.
+            raise HTTPException(status.HTTP_403_FORBIDDEN, READ_ONLY_DETAIL)
         limit_asks(request)
-        source_ids = None
+        pool = _pool(request)
+        source_ids = set(body.source_ids) if body.source_ids is not None else None
         if body.collection_id is not None:
-            source_ids = await source_collections.source_ids(_pool(request), body.collection_id)
+            source_ids = await source_collections.source_ids(pool, body.collection_id)
+        history = _recent_turns(body.history, settings.ask_history_turns)
+        conversation_id = body.conversation_id
+        if conversation_id is not None:
+            stored = await conversations.turns(pool, conversation_id)
+            history = _recent_turns(
+                [TurnIn(question=t.question, answer=t.answer["answer"]) for t in stored],
+                settings.ask_history_turns,
+            )
         events = asking.ask_streaming(
             question,
             sources=functools.partial(ingestion.get_cited_sources, _pool(request)),
@@ -561,10 +649,23 @@ def create_app(
             ),
             generators=generators,
             source_ids=source_ids,
-            history=_recent_turns(body.history, settings.ask_history_turns),
+            history=history,
             rewriters=rewriters,
             tracer=tracer,
         )
+        if conversation_id is not None:
+            scope = sorted(source_ids, key=str) if source_ids is not None else None
+
+            async def save(answer: asking.Answer) -> None:
+                await conversations.append_turn(
+                    pool,
+                    conversation_id,
+                    question,
+                    AnswerOut.of(answer).model_dump(mode="json"),
+                    scope,
+                )
+
+            events = _stored(events, save)
         if "text/event-stream" in request.headers.get("accept", ""):
             return StreamingResponse(
                 _server_sent_events(events),
@@ -623,6 +724,39 @@ def create_app(
     async def list_collections(request: Request) -> list[CollectionOut]:
         """Every Collection, by name, with how many Sources it holds."""
         return [CollectionOut.of(c) for c in await source_collections.list_all(_pool(request))]
+
+    @app.post("/conversations", status_code=status.HTTP_201_CREATED)
+    async def create_conversation(request: Request, body: ConversationIn) -> ConversationOut:
+        """Start a conversation, to ask questions in with its `id`."""
+        return ConversationOut.of(await conversations.create(_pool(request), body.source_ids))
+
+    @app.get("/conversations")
+    async def list_conversations(request: Request) -> list[ConversationOut]:
+        """Every conversation, the one last asked in first."""
+        return [ConversationOut.of(c) for c in await conversations.list_all(_pool(request))]
+
+    @app.get("/conversations/{conversation_id}")
+    async def get_conversation(
+        request: Request, conversation_id: uuid.UUID
+    ) -> ConversationDetailOut:
+        """A conversation with its questions and answers, oldest first."""
+        conversation = await conversations.get(_pool(request), conversation_id)
+        if conversation is None:
+            raise _not_found("Conversation")
+        stored = await conversations.turns(_pool(request), conversation_id)
+        return ConversationDetailOut(
+            **ConversationOut.of(conversation).model_dump(),
+            turns=[
+                StoredTurnOut(question=t.question, answer=AnswerOut.model_validate(t.answer))
+                for t in stored
+            ],
+        )
+
+    @app.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
+    async def delete_conversation(request: Request, conversation_id: uuid.UUID) -> None:
+        """Delete a conversation and its questions and answers."""
+        if not await conversations.delete(_pool(request), conversation_id):
+            raise _not_found("Conversation")
 
     @app.get("/jobs/{job_id}")
     async def get_job(request: Request, job_id: uuid.UUID) -> JobOut:
