@@ -1,6 +1,6 @@
 # 9. The demo runs on a Hugging Face Space with its data services inside, deployed by a wizard
 
-- Status: accepted, not deployed: since this was written, Docker Spaces need Hugging Face's paid plan (deploying returns 402), so the live demo is postponed
+- Status: accepted, not deployed: since this was written, Docker Spaces need Hugging Face's paid plan (deploying returns 402), so the hosted demo was cancelled. The code stays for anyone with that plan.
 - Date: 2026-12-08
 
 ## Context
