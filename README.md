@@ -87,7 +87,7 @@ Setup writes the profile's provider chains to `.env`, where you can edit them la
 
 ## Using it
 
-Open <http://localhost:3000>, paste a YouTube video or playlist URL or upload an audio or video file, and watch it move through `queued → transcribing → indexing → ready` (a YouTube video is `downloading` first). Open it to read the timestamped transcript, or ask the archive a question: clicking a Citation's Timestamp starts the embedded YouTube player at that second.
+Open <http://localhost:3000>, paste a YouTube video or playlist URL or upload an audio or video file, and watch it move through `queued → transcribing → indexing → ready` (a YouTube video is `downloading` first). Open it to read the timestamped transcript, or ask the archive a question: clicking a Citation's Timestamp starts the embedded YouTube player at that second. Conversations are kept: reopen one from the list beside it to continue it, or start a new one.
 
 A playlist adds each of its videos as its own Source. A video already in the archive is never added twice: adding it again returns the existing Source. If an ingestion fails (a rate limit, a network error), its media is kept and the Source can be retried from the library, or with `POST /sources/{id}/retry`.
 
@@ -97,7 +97,7 @@ Multi-hour recordings work with any transcription provider. Audio over the provi
 
 EchoLens has no speaker diarization, so a transcript doesn't say who is talking. Instead, an LLM reads each video's title and description and extracts its host and guest names, and answers use them when you ask "who said that?". This uses the generation chain (below); without a provider, or if extraction fails, the video is still ingested, just without names.
 
-Collections group Sources by topic ("AI Podcasts", "Course Recordings"). Pick one when you add a video, playlist or file, then ask within that Collection or across the whole archive. A Source can be in several Collections; adding a video that is already in the archive into a Collection puts the existing Source in it rather than ingesting it again. Deleting a Collection keeps its Sources. Deleting a Source removes its transcript, its search index entries and any stored audio, so it never shows up in answers again.
+Collections group Sources by topic ("AI Podcasts", "Course Recordings"). Pick one when you add a video, playlist or file. On the Ask screen, tick the Sources to ask within (a Collection ticks all of its Sources at once), or tick none to search the whole archive. A Source can be in several Collections; adding a video that is already in the archive into a Collection puts the existing Source in it rather than ingesting it again. Deleting a Collection keeps its Sources. Deleting a Source removes its transcript, its search index entries and any stored audio, so it never shows up in answers again.
 
 Each video's license is checked when it is ingested (YouTube sets licenses per video, not per channel). By default (`ECHOLENS_LICENSE_POLICY=warn`) every video is ingested, and one that isn't Creative Commons shows a warning in the library. With `ECHOLENS_LICENSE_POLICY=cc-only`, as a public demo should run, such videos are refused before anything is downloaded. See [ADR 0010](docs/adr/0010-licensing-policy.md).
 
@@ -174,6 +174,7 @@ Recorded in [`docs/adr/`](docs/adr/):
 8. [The demo starts from an archive bundle with its vectors](docs/adr/0008-archive-bundles.md)
 9. [The demo on a Hugging Face Space, deployed by a wizard](docs/adr/0009-demo-on-free-hosting.md)
 10. [Licenses are checked per video, against a deployment-wide policy](docs/adr/0010-licensing-policy.md)
+11. [Conversations are stored in PostgreSQL; asking without one stays stateless](docs/adr/0011-stored-conversations.md)
 
 ## License
 

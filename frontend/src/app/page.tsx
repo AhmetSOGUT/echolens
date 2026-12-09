@@ -6,7 +6,7 @@ import { ArrowRightIcon, buttonClass } from "@/components/ui";
 
 export default function Home() {
   return (
-    <main id="content" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 space-y-8 px-4 py-8 outline-none sm:px-6 sm:py-12">
+    <main id="content" tabIndex={-1} className="mx-auto w-full max-w-screen-2xl flex-1 space-y-8 px-4 py-8 outline-none sm:px-6 sm:py-12 lg:px-8">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="max-w-2xl space-y-2">
           <h1 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">Your archive</h1>

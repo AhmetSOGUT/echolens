@@ -43,6 +43,8 @@ PLAYLIST = Playlist(title="Search talks", video_ids=["e2eSteady01", FLAKY_VIDEO_
 COLLECTED_VIDEO_ID = "e2eCollect1"
 # A video the conversation test asks about: a talk about bees, under its own title.
 CONVERSATION_VIDEO_ID = "e2eConvo001"
+# Two videos the Source-scope test picks one of: both a bread talk, under their own titles.
+SCOPE_VIDEO_IDS = ("e2eScopeA01", "e2eScopeB01")
 # A video the design test looks at every screen with: a gardening talk under its own title.
 DESIGN_VIDEO_ID = "e2eDesign01"
 # A video the demo test checks the attribution of: a gardening talk under its own title.
@@ -54,6 +56,8 @@ TITLES = {
     CONVERSATION_VIDEO_ID: "Conversation recording",
     DESIGN_VIDEO_ID: "Design talk",
     DEMO_VIDEO_ID: "Demo talk",
+    SCOPE_VIDEO_IDS[0]: "Scope talk A",
+    SCOPE_VIDEO_IDS[1]: "Scope talk B",
 }
 # The playlist's talks are about something else, so they never tie with the search talk
 # in another test's answer.
@@ -62,6 +66,14 @@ GARDENING_TALK = Transcript(
     segments=[
         TranscriptSegment(0.0, 15.0, "Tomatoes need plenty of sun."),
         TranscriptSegment(15.0, 30.0, "Water them early in the morning."),
+    ],
+)
+# About something no other test asks, so their answers never cite it.
+BREAD_TALK = Transcript(
+    language="en",
+    segments=[
+        TranscriptSegment(0.0, 15.0, "Sourdough rises slowly because wild yeast is patient."),
+        TranscriptSegment(15.0, 30.0, "Bake the loaf in a hot covered pot."),
     ],
 )
 BEES_TALK = Transcript(
@@ -98,7 +110,8 @@ class E2EYouTubeResolver(FakeYouTubeResolver):
 
 class E2ETranscriber(FakeTranscriber):
     """The fake Whisper: the playlist's talks and the design and demo tests' are about
-    gardening, the conversation test's about bees, any other video is the search talk."""
+    gardening, the conversation test's about bees, the Source-scope test's about bread, any
+    other video is the search talk."""
 
     def __init__(self) -> None:
         super().__init__(transcript=SEARCH_TALK)
@@ -110,6 +123,8 @@ class E2ETranscriber(FakeTranscriber):
             return GARDENING_TALK
         if video_id == CONVERSATION_VIDEO_ID:
             return BEES_TALK
+        if video_id in SCOPE_VIDEO_IDS:
+            return BREAD_TALK
         return transcript
 
 
@@ -140,7 +155,7 @@ async def _reset(settings: Settings, admin_url: str) -> None:
 
     pool = await db.create_pool(settings.database_url)  # also migrates
     try:
-        await pool.execute("TRUNCATE sources, collections CASCADE")
+        await pool.execute("TRUNCATE sources, collections, conversations CASCADE")
     finally:
         await pool.close()
 

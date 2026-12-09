@@ -140,6 +140,34 @@ export type ConversationTurn = {
   answer: string;
 };
 
+/** What a question is asked within, and after. */
+export type AskScope = {
+  sourceIds?: string[] | null;
+  collectionId?: string | null;
+  /** A stored conversation it continues. */
+  conversationId?: string | null;
+  /** The conversation so far, when it isn't stored (a read-only EchoLens). */
+  history?: ConversationTurn[];
+};
+
+/** A stored conversation, as listed. */
+export type Conversation = {
+  id: string;
+  /** The first question; empty until one is asked. */
+  title: string;
+  /** The Sources its last question was scoped to; null for the whole archive. */
+  source_ids: string[] | null;
+  created_at: string;
+  /** When a question was last added to it. */
+  updated_at: string;
+  turn_count: number;
+};
+
+/** A stored conversation with its questions and answers, oldest first. */
+export type StoredConversation = Conversation & {
+  turns: { question: string; answer: Answer }[];
+};
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -219,17 +247,31 @@ export const api = {
   deleteCollection: (id: string) => requestNoContent(`/collections/${id}`, { method: "DELETE" }),
   removeFromCollection: (collectionId: string, sourceId: string) =>
     requestNoContent(`/collections/${collectionId}/sources/${sourceId}`, { method: "DELETE" }),
-  /** Within the Collection `collectionId`, or the whole archive when none is given. With a
-   * `history` (the conversation so far, oldest first) the question is a follow-up, rewritten
-   * with it before the search. Calls `onText` with the answer's text so far as it streams
-   * in; resolves to the final Answer, whose text replaces it. */
+  /** Conversations, the one last asked in first. */
+  listConversations: () => request<Conversation[]>("/conversations"),
+  getConversation: (id: string) => request<StoredConversation>(`/conversations/${id}`),
+  /** Scoped to `sourceIds`, or the whole archive when null. */
+  createConversation: (sourceIds: string[] | null) =>
+    request<Conversation>("/conversations", postJson({ source_ids: sourceIds })),
+  deleteConversation: (id: string) => requestNoContent(`/conversations/${id}`, { method: "DELETE" }),
+  /** Within `scope.sourceIds` or the Collection `scope.collectionId`, or the whole archive
+   * when neither is given. In a stored conversation (`conversationId`) the question is a
+   * follow-up of its turns, and is added to it once answered; otherwise a `history` (the
+   * conversation so far, oldest first) makes it a follow-up. Either way it is rewritten with
+   * them before the search. Calls `onText` with the answer's text so far as it streams in;
+   * resolves to the final Answer, whose text replaces it. */
   ask: async (
     question: string,
-    collectionId: string | undefined,
-    history: ConversationTurn[],
+    scope: AskScope,
     onText: (text: string) => void,
   ): Promise<Answer> => {
-    const init = postJson({ question, collection_id: collectionId ?? null, history });
+    const init = postJson({
+      question,
+      collection_id: scope.collectionId ?? null,
+      source_ids: scope.sourceIds ?? null,
+      conversation_id: scope.conversationId ?? null,
+      history: scope.history ?? [],
+    });
     const response = await fetchOk("/ask", {
       ...init,
       headers: { ...init.headers, Accept: "text/event-stream" },
