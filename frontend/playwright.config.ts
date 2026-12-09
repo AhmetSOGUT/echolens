@@ -11,6 +11,9 @@ export default defineConfig({
   timeout: 60_000,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
+  // The tests share one backend and one dev server; more at once starve them (a form can take
+  // over 5 s to answer while Next compiles), and three finish fastest.
+  workers: 3,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: {
     baseURL: `http://localhost:${WEB_PORT}`,

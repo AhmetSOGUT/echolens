@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
 
-test("a follow-up is answered from the conversation, which survives a reload until a new one starts", async ({
+test("a conversation is kept: it can be continued after a reload, reopened from the list and deleted", async ({
   page,
 }) => {
+  page.on("dialog", (dialog) => dialog.accept()); // the delete confirmation
   // A talk about bees, which the fake YouTube titles "Conversation recording".
   await page.goto("/");
   await page.getByLabel("Add a YouTube video").fill("https://www.youtube.com/watch?v=e2eConvo001");
@@ -21,25 +22,54 @@ test("a follow-up is answered from the conversation, which survives a reload unt
   // The first question is searched for as asked, and the answer says which provider wrote it.
   await expect(turns.first()).not.toContainText("Searched for");
   await expect(turns.first()).toContainText("Answered by Groq (fake-model)");
+  // The conversation is stored, and named in the URL.
+  await expect(page).toHaveURL(/\/ask\?c=[0-9a-f-]{36}$/);
+  const firstUrl = page.url();
 
-  // A follow-up: the fake LLM rewrites it with the last question, and that is shown.
+  // A follow-up: the fake LLM rewrites it with the stored question, and that is shown.
   await question.fill("Who said that?");
   await ask.click();
   await expect(turns).toHaveCount(2);
-  await expect(turns.nth(1)).toContainText(
-    "Searched for: Who said that? (Why do bees dance?)",
-  );
+  await expect(turns.nth(1)).toContainText("Searched for: Who said that? (Why do bees dance?)");
   await expect(turns.nth(1).locator("#citation-2-1")).toContainText("Bees dance to point the hive at flowers.");
 
-  // The conversation is kept across a reload.
+  // It survives a reload.
   await page.reload();
   await expect(turns).toHaveCount(2);
   await expect(turns.nth(0)).toContainText("Why do bees dance?");
 
-  // A new conversation starts empty, and stays empty after a reload.
+  // A new conversation starts empty; the first one is listed, titled with its first question.
+  const conversations = page.getByRole("navigation", { name: "Past conversations" });
   await page.getByRole("button", { name: "New conversation" }).click();
+  await expect(page).toHaveURL(/\/ask$/);
   await expect(turns).toHaveCount(0);
-  await page.reload();
-  await expect(page.getByLabel("Question")).toBeVisible();
+  await expect(page.getByTestId("ask-empty")).toBeVisible();
+  await question.fill("Does honey spoil?");
+  await ask.click();
+  await expect(turns).toHaveCount(1);
+  await expect(turns.first()).not.toContainText("Searched for");
+  await expect(page).not.toHaveURL(firstUrl);
+  const first = conversations.getByRole("link", { name: "Why do bees dance?" });
+  await expect(first).toBeVisible();
+  await expect(conversations.getByRole("link", { name: "Does honey spoil?" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+
+  // Reopened, the first conversation is continued where it was left.
+  await first.click();
+  await expect(page).toHaveURL(firstUrl);
+  await expect(turns).toHaveCount(2);
+  await question.fill("Where do they point?");
+  await ask.click();
+  await expect(turns).toHaveCount(3);
+  await expect(turns.nth(2)).toContainText("Searched for: Where do they point? (Who said that?)");
+
+  // Deleted, it leaves the list, and a new conversation takes its place.
+  await conversations.getByRole("button", { name: "Delete the conversation Why do bees dance?" }).click();
+  await expect(first).toHaveCount(0);
+  await expect(page).toHaveURL(/\/ask$/);
   await expect(turns).toHaveCount(0);
+  await page.goto(firstUrl);
+  await expect(page.getByText("Conversation not found.")).toBeVisible();
 });

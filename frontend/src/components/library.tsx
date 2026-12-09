@@ -112,7 +112,7 @@ export function Library({ aside }: { aside?: React.ReactNode }) {
   return (
     // On a wide screen the forms and `aside` share the left column and the Sources fill the
     // right; on a narrow one the Sources come between them, before the system status.
-    <div className="grid items-start gap-6 lg:grid-cols-[22rem_minmax(0,1fr)]">
+    <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[22rem_minmax(0,1fr)] 2xl:grid-cols-[24rem_minmax(0,1fr)]">
       <div className="space-y-6">
         {!canEdit && <ReadOnlyNotice />}
         {canEdit && <YouTubeForm collections={collections} onAdded={refresh} />}
@@ -147,7 +147,7 @@ export function Library({ aside }: { aside?: React.ReactNode }) {
             </EmptyState>
           </div>
         )}
-        <ul className="mt-2 divide-y divide-border" aria-live="polite">
+        <ul className="mt-4 grid grid-cols-1 gap-3 xl:grid-cols-2" aria-live="polite">
           {sources?.map((source) => (
             <SourceRow key={source.id} source={source} collections={collections} onChanged={refresh} />
           ))}
@@ -202,7 +202,7 @@ function SourceRow({
   const canEdit = useCanEdit();
   const KindIcon = source.kind === "youtube" ? LibraryIcon : FileTextIcon;
   return (
-    <li className="flex flex-col gap-3 py-4 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+    <li className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface p-4">
       <div className="flex min-w-0 gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-surface-muted text-fg-muted">
           <KindIcon className="size-5" />
@@ -211,12 +211,12 @@ function SourceRow({
           {source.status === "ready" ? (
             <Link
               href={`/sources/${source.id}`}
-              className="font-medium break-words text-fg underline-offset-4 hover:underline"
+              className="font-medium wrap-anywhere text-fg underline-offset-4 hover:underline"
             >
               {source.title}
             </Link>
           ) : (
-            <span className="font-medium break-words text-fg">{source.title}</span>
+            <span className="font-medium wrap-anywhere text-fg">{source.title}</span>
           )}
           <p className="mt-0.5 text-sm text-fg-muted">
             {source.video ? (
@@ -259,10 +259,14 @@ function SourceRow({
           <SourceCollections source={source} collections={collections} onRemoved={onChanged} />
         </div>
       </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-2 pl-13 sm:flex-nowrap sm:pl-0">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 pl-13">
         <StatusBadge status={source.status} />
-        {canEdit && source.status === "failed" && <RetryButton source={source} onRetried={onChanged} />}
-        {canEdit && <DeleteSourceButton source={source} onDeleted={onChanged} />}
+        {canEdit && (
+          <span className="ml-auto flex flex-wrap items-center gap-2">
+            {source.status === "failed" && <RetryButton source={source} onRetried={onChanged} />}
+            <DeleteSourceButton source={source} onDeleted={onChanged} />
+          </span>
+        )}
       </div>
     </li>
   );

@@ -5,6 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 // titled "Design talk".
 const VIDEO_URL = "https://www.youtube.com/watch?v=e2eDesign01";
 const PHONE = { width: 375, height: 812 };
+const DESKTOP = { width: 1440, height: 900 };
 
 /** Fails with axe's findings if the page breaks a WCAG 2 A or AA rule (contrast, labels, …). */
 async function expectAccessible(page: Page, screen: string) {
@@ -54,18 +55,37 @@ test("every screen meets WCAG AA in light and dark mode and fits a phone", async
   await expect(page.locator("iframe[title^='YouTube player']")).toBeVisible();
   await expectAccessible(page, "An answer");
 
+  // On a desktop screen the conversations and the Sources sit beside the conversation, which
+  // keeps a reading width in the middle.
+  await page.setViewportSize(DESKTOP);
+  await expect(page.getByRole("complementary", { name: "Conversations" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Sources to search" })).toBeVisible();
+  const answer = await page.getByTestId("answer").boundingBox();
+  expect(answer!.x).toBeGreaterThan(288);
+  expect(answer!.x + answer!.width).toBeLessThan(DESKTOP.width - 320);
+
+  // On a phone they are drawers, opened from the conversation's bar.
   await page.setViewportSize(PHONE);
   await expectNoSidewaysScroll(page);
+  await expect(page.getByRole("complementary", { name: "Conversations" })).toBeHidden();
+  await page.getByRole("button", { name: "Conversations", exact: true }).click();
+  await expect(page.getByRole("complementary", { name: "Conversations" })).toBeVisible();
+  await expectAccessible(page, "The conversations drawer");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("complementary", { name: "Conversations" })).toBeHidden();
+  await page.setViewportSize({ width: 1280, height: 800 });
 
   // The transcript, opened from the Citation.
   await citation.getByRole("link", { name: /transcript/i }).click();
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  await expectNoSidewaysScroll(page);
-  await page.setViewportSize({ width: 1280, height: 800 });
+  // A segment's Timestamp plays the video beside the transcript.
+  await page.getByRole("button", { name: "Play from 0:15" }).click();
+  await expect(page.locator("iframe[title^='YouTube player']")).toHaveAttribute("src", /start=15&/);
   await expectAccessible(page, "A transcript");
+  await page.setViewportSize(PHONE);
+  await expectNoSidewaysScroll(page);
 
   await page.goto("/");
-  await page.setViewportSize(PHONE);
   await expect(source.getByTestId("source-status")).toHaveText("ready");
   await expectNoSidewaysScroll(page);
 });

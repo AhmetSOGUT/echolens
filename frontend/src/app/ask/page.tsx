@@ -1,9 +1,14 @@
+import { Suspense } from "react";
+
 import { AskView } from "@/components/ask-view";
 
 export default function AskPage() {
   return (
-    <main id="content" tabIndex={-1} className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 pt-8 outline-none sm:px-6 sm:pt-12">
-      <AskView />
+    <main id="content" tabIndex={-1} className="flex w-full flex-1 outline-none">
+      {/* The open conversation comes from the URL, which is only known in the browser. */}
+      <Suspense>
+        <AskView />
+      </Suspense>
     </main>
   );
 }
