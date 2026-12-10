@@ -28,7 +28,9 @@ from echolens.rewriting import ConversationTurn, QueryRewriter
 from echolens.sources import SourceKind
 from echolens.telemetry import record_served_by, stage
 
-NOT_FOUND = "I couldn't find an answer to that in the archive."
+# The answer when nothing relevant is retrieved, or the generator gave no sentence in the
+# question's language saying it found no answer.
+NOT_FOUND = "I couldn't find an answer to your question in the recordings."
 
 
 @dataclass(frozen=True)
@@ -73,10 +75,12 @@ class AnswerDelta:
 SourceLookup = Callable[[set[uuid.UUID]], Awaitable[dict[uuid.UUID, CitedSource]]]
 
 
-def _not_found(rewritten_query: str | None, served_by: ServedBy | None = None) -> Answer:
+def _not_found(
+    rewritten_query: str | None, served_by: ServedBy | None = None, message: str = ""
+) -> Answer:
     return Answer(
         found=False,
-        text=NOT_FOUND,
+        text=message or NOT_FOUND,
         citations=[],
         rewritten_query=rewritten_query,
         served_by=served_by,
@@ -206,7 +210,7 @@ async def _ask(
             generated = reader.finish()
         span.set_attribute("echolens.found", generated.found)
     if not generated.found:
-        yield _not_found(rewritten_query, served_by)
+        yield _not_found(rewritten_query, served_by, generated.text)
         return
     yield Answer(
         found=True,
