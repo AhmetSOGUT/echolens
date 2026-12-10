@@ -1,6 +1,6 @@
 [project]
 name = "echolens"
-version = "0.1.0"
+version = "1.0.0"
 description = "Timestamp-grounded, cross-lingual RAG engine for video & podcast archives"
 license = "MIT"
 requires-python = ">=3.12"
