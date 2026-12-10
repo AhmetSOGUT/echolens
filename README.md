@@ -4,7 +4,7 @@
 
 EchoLens is an open-source, self-hosted RAG engine for video and podcast archives. It transcribes recordings with timing, indexes them for hybrid search, and answers questions with Citations that start the player at the exact moment something was said. It works across languages: ask in Turkish, get answers from English podcasts. It adapts to the hardware it runs on and can run entirely at zero cost.
 
-![Asking the demo archive in Turkish about an English talk: the answer cites the passage, and its Timestamp starts the video at 8:10](docs/images/demo.gif)
+![The Ask screen: one Source ticked, a question in Turkish about an English talk, the answer citing its passage with the quote translated into Turkish, and its Timestamp playing the video from 8:10](docs/images/demo.gif)
 
 - **Answers you can check.** Every claim cites a passage of a transcript, and its Timestamp plays the recording from that second.
 - **Across languages.** Questions and recordings don't have to share a language; bge-m3 embeds both into one space.
