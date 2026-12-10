@@ -8,9 +8,11 @@ test("a playlist adds each video, a failed one can be retried, and re-adding add
   page,
 }) => {
   await page.goto("/");
+  // The added-videos note; Next's dev server may show a "Compiling" status of its own.
+  const note = page.getByRole("status").filter({ hasText: "Search talks" });
   await page.getByLabel("Add a YouTube video or playlist").fill(PLAYLIST_URL);
   await page.getByRole("button", { name: "Add playlist" }).click();
-  await expect(page.getByRole("status")).toHaveText("Added 2 videos from “Search talks”.");
+  await expect(note).toHaveText("Added 2 videos from “Search talks”.");
 
   const steady = page.getByRole("listitem").filter({ hasText: "Steady talk" });
   await expect(steady.getByTestId("source-status")).toHaveText("ready", { timeout: 30_000 });
@@ -26,7 +28,7 @@ test("a playlist adds each video, a failed one can be retried, and re-adding add
 
   await page.getByLabel("Add a YouTube video or playlist").fill(PLAYLIST_URL);
   await page.getByRole("button", { name: "Add playlist" }).click();
-  await expect(page.getByRole("status")).toHaveText(
+  await expect(note).toHaveText(
     "Added 0 videos from “Search talks”. 2 videos already in the archive.",
   );
   // Only this playlist's talks: other tests add to the same archive at the same time.
