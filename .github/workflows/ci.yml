@@ -119,7 +119,9 @@ jobs:
       - run: npm run build
 
   e2e:
-    runs-on: ubuntu-latest
+    # Pinned: `playwright install --with-deps` could not find its font packages on the
+    # ubuntu-26.04 image that ubuntu-latest now points to.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:17-alpine
