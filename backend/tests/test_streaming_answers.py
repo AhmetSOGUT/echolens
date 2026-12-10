@@ -64,7 +64,7 @@ async def test_an_answer_the_evidence_does_not_support_streams_only_the_not_foun
             "answer",
             {
                 "found": False,
-                "answer": "I couldn't find an answer to that in the archive.",
+                "answer": "I couldn't find an answer to your question in the recordings.",
                 "citations": [],
                 "rewritten_query": None,
                 # It was asked, and found the evidence insufficient.
@@ -216,3 +216,54 @@ async def test_an_answer_cut_off_before_it_is_complete_is_an_error(
         events = await _events(client, QUESTION)
 
     assert events[-1] == ("error", {"detail": "The answer was cut off."})
+
+
+async def test_not_found_is_said_in_the_question_s_language_and_never_streamed(
+    settings: Settings, make_client: ClientFactory, run_worker: WorkerRunner
+) -> None:
+    reply = ["NO_ANS", "WER Sorunuza kayıtlarda", " bir yanıt bulamadım."]
+    async with make_client(settings, generator=FakeGenerator(reply=reply)) as client:
+        await _ingest_talk(client, run_worker)
+
+        events = await _events(client, QUESTION)
+        plain = (await client.post("/ask", json=QUESTION)).json()
+
+    [(name, answer)] = events  # no delta: nothing was shown before it was known
+    assert name == "answer" and answer["found"] is False
+    assert answer["answer"] == "Sorunuza kayıtlarda bir yanıt bulamadım."
+    assert answer["citations"] == []
+    assert plain["answer"] == "Sorunuza kayıtlarda bir yanıt bulamadım."
+
+
+async def test_not_found_without_a_sentence_gets_the_default_message(
+    settings: Settings, make_client: ClientFactory, run_worker: WorkerRunner
+) -> None:
+    for reply in (["NO_ANSWER", "."], ["NO_ANSWER: ", "—"]):
+        async with make_client(settings, generator=FakeGenerator(reply=reply)) as client:
+            await _ingest_talk(client, run_worker)
+
+            body = (await client.post("/ask", json=QUESTION)).json()
+
+        assert body["answer"] == "I couldn't find an answer to your question in the recordings."
+
+
+async def test_a_translation_that_repeats_the_original_keeps_only_the_translation(
+    settings: Settings, make_client: ClientFactory, run_worker: WorkerRunner
+) -> None:
+    async with make_client(settings) as client:
+        await _ingest_talk(client, run_worker)
+        quote = (await client.post("/ask", json=QUESTION)).json()["citations"][0]["quote"]
+    replies = {
+        "bracketed, labelled": f'{quote[:60]}... (Türkçe çeviri: "Qdrant bunları tutar.")',
+        "a paragraph of its own": f"{quote}\n\nQdrant bunları tutar.",
+        "only bracketed": "(Çeviri: Qdrant bunları tutar.)",
+        "as asked": "Qdrant bunları tutar.",
+    }
+    for how, translation in replies.items():
+        reply = ["Koleksiyonlarda [1].", f"\n---TRANSLATIONS---\n[1] {translation}"]
+        async with make_client(settings, generator=FakeGenerator(reply=reply)) as client:
+            await _ingest_talk(client, run_worker)
+
+            body = (await client.post("/ask", json=QUESTION)).json()
+
+        assert body["citations"][0]["translated_quote"] == "Qdrant bunları tutar.", how

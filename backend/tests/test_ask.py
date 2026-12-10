@@ -64,7 +64,7 @@ async def test_a_question_the_archive_cannot_answer_is_reported_as_not_found(
 
     assert body == {
         "found": False,
-        "answer": "I couldn't find an answer to that in the archive.",
+        "answer": "I couldn't find an answer to your question in the recordings.",
         "citations": [],
         "rewritten_query": None,
         "served_by": None,
@@ -83,7 +83,7 @@ async def test_an_answer_the_evidence_does_not_support_is_reported_as_not_found(
         ).json()
 
     assert body["found"] is False
-    assert body["answer"] == "I couldn't find an answer to that in the archive."
+    assert body["answer"] == "I couldn't find an answer to your question in the recordings."
     assert body["citations"] == []
 
 
